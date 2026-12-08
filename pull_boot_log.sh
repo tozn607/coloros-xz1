@@ -37,7 +37,7 @@ if adb get-state >/dev/null 2>&1 || adb shell true >/dev/null 2>&1; then
             LC_ALL=C tr -cd '\11\12\15\40-\176' < "${OUT_DIR}/boot.log" | tail -n 100 >> "$OUT_FILE" || true
         fi
     else
-        echo "[!] /cache/neva/boot.log not found yet."
+        echo "[!] /data/neva/boot.log (or /cache/neva/boot.log) not found yet."
     fi
 
     if adb shell "ls /sys/fs/pstore/* >/dev/null 2>&1" 2>/dev/null; then

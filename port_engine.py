@@ -679,6 +679,53 @@ class PortEngine:
         bdate = info.get("build_date") or datetime.datetime.now().strftime("%Y%m%d")
         return f"coloros-{codename}-{btype}-{ver}-{bdate}"
 
+    def compile_update_binary(self, output_path: Path = None):
+        """Compile native freestanding AArch64 update-binary from modules/poplar_compat/src/updater.c."""
+        updater_src = BASE_DIR / "modules/poplar_compat/src/updater.c"
+        if not updater_src.exists():
+            Logger.warn(f"Source file {updater_src} not found.")
+            return None
+
+        out_bin = Path(output_path) if output_path else (BIN_DIR / "update-binary")
+        out_bin.parent.mkdir(parents=True, exist_ok=True)
+
+        clang_bin = shutil.which("clang") or "/usr/bin/clang"
+        lld_bin = next(
+            (c for c in (shutil.which("ld.lld"), "/opt/homebrew/bin/ld.lld", "/opt/homebrew/opt/lld/bin/ld.lld") if c and Path(c).exists()),
+            None,
+        )
+        if not clang_bin or not Path(clang_bin).exists() or not lld_bin:
+            Logger.warn(f"Cannot compile update-binary: clang={clang_bin}, ld.lld={lld_bin}")
+            return None
+
+        Logger.info("Compiling native ARMv8.0-A ZIP64 update-binary...")
+        cmd = [
+            str(clang_bin), "-target", "aarch64-linux-gnu", "-march=armv8-a",
+            f"--ld-path={lld_bin}", "-static", "-nostdlib", "-O2",
+            str(updater_src), "-o", str(out_bin),
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if res.returncode != 0:
+            cmd_legacy = [
+                str(clang_bin), "-target", "aarch64-linux-gnu", "-march=armv8-a",
+                f"-fuse-ld={lld_bin}", "-static", "-nostdlib", "-O2",
+                str(updater_src), "-o", str(out_bin),
+            ]
+            res2 = subprocess.run(cmd_legacy, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            if res2.returncode != 0:
+                Logger.warn(f"update-binary compilation failed:\n{res.stderr}\n{res2.stderr}")
+                return None
+
+        strip_bin = next(
+            (s for s in (shutil.which("llvm-strip"), "/opt/homebrew/opt/llvm/bin/llvm-strip") if s and Path(s).exists()),
+            None,
+        )
+        if strip_bin:
+            subprocess.run([str(strip_bin), str(out_bin)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out_bin.chmod(0o755)
+        Logger.success(f"Built native update-binary: {out_bin} ({out_bin.stat().st_size} bytes)")
+        return out_bin
+
     def stage_package(self, format_choice="img"):
         if format_choice != "zip":
             Logger.header("STAGE 8: PACKAGING (STANDALONE FASTBOOT IMAGES)")
@@ -692,50 +739,19 @@ class PortEngine:
         meta_dir.mkdir(parents=True, exist_ok=True)
 
         (meta_dir / "updater-script").write_text("#MAGISK\n", encoding="utf-8")
-        simg2raw_bin = BIN_DIR / "simg2raw"
-        if not simg2raw_bin.exists():
-            Logger.error(f"Missing {simg2raw_bin} for streaming recovery unsparse!")
-            sys.exit(1)
-        shutil.copy2(simg2raw_bin, meta_dir / "simg2raw")
-        (meta_dir / "simg2raw").chmod(0o755)
-
-        update_binary = """#!/sbin/sh
-OUTFD="$2"
-ZIPFILE="$3"
-
-ui_print() {
-    echo "ui_print $1" > "/proc/self/fd/$OUTFD"
-    echo "ui_print" > "/proc/self/fd/$OUTFD"
-}
-
-ui_print "=========================================="
-ui_print " ColorOS 17 for Sony Xperia XZ1 (poplar)"
-ui_print "=========================================="
-
-umount /system 2>/dev/null || true
-umount /system_root 2>/dev/null || true
-umount /vendor 2>/dev/null || true
-
-unzip -p "$ZIPFILE" "META-INF/com/google/android/simg2raw" > /tmp/simg2raw || exit 1
-chmod 0755 /tmp/simg2raw
-
-ui_print "- Flashing boot.img..."
-unzip -p "$ZIPFILE" "boot.img" | dd of=/dev/block/bootdevice/by-name/boot bs=4096 || exit 1
-
-ui_print "- Streaming vendor.img..."
-unzip -p "$ZIPFILE" "vendor.img" | /tmp/simg2raw /dev/block/by-name/vendor || exit 1
-
-ui_print "- Streaming system.img..."
-unzip -p "$ZIPFILE" "system.img" | /tmp/simg2raw /dev/block/by-name/system || exit 1
-
-rm -f /tmp/simg2raw
-sync
-ui_print "- Done! Wipe Data if coming from another ROM."
-exit 0
-"""
         ub_path = meta_dir / "update-binary"
-        ub_path.write_text(update_binary, encoding="utf-8")
-        ub_path.chmod(0o755)
+        prebuilt_ub = BIN_DIR / "update-binary"
+        built = self.compile_update_binary(output_path=ub_path)
+        if built and ub_path.exists():
+            shutil.copy2(ub_path, prebuilt_ub)
+            prebuilt_ub.chmod(0o755)
+        elif prebuilt_ub.exists():
+            shutil.copy2(prebuilt_ub, ub_path)
+            ub_path.chmod(0o755)
+            Logger.info("Using prebuilt bin/update-binary.")
+        else:
+            Logger.error("Failed to compile update-binary and no prebuilt bin/update-binary found!")
+            sys.exit(1)
 
         out_meta = OUTPUT_DIR / "META-INF"
         shutil.rmtree(out_meta, ignore_errors=True)
