@@ -42,6 +42,15 @@ if adb get-state >/dev/null 2>&1 || adb shell true >/dev/null 2>&1; then
                 | tail -n 120 >> "$OUT_FILE" || true
         fi
         rm -rf "${PSTORE_DIR}"
+    elif adb shell "test -f /cache/recovery/last_kmsg" 2>/dev/null; then
+        echo "[+] Pulling /cache/recovery/last_kmsg..."
+        adb pull /cache/recovery/last_kmsg "${OUT_DIR}/last_kmsg.txt" >/dev/null 2>&1 || true
+        if [ -f "${OUT_DIR}/last_kmsg.txt" ]; then
+            echo -e "\n--- 4. RECOVERY LAST_KMSG ---" >> "$OUT_FILE"
+            LC_ALL=C tr -cd '\11\12\15\40-\176' < "${OUT_DIR}/last_kmsg.txt" \
+                | grep -a -i -E 'init: |Restarting system|Kernel panic|Fatal|apexd|vold|keystore|erofs|netd|first_stage_mount' \
+                | tail -n 120 >> "$OUT_FILE" || true
+        fi
     fi
 else
     echo "[!] No ADB device connected."

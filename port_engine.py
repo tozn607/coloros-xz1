@@ -670,6 +670,13 @@ class PortEngine:
         meta_dir.mkdir(parents=True, exist_ok=True)
 
         (meta_dir / "updater-script").write_text("#MAGISK\n", encoding="utf-8")
+        simg2raw_bin = BIN_DIR / "simg2raw"
+        if not simg2raw_bin.exists():
+            Logger.error(f"Missing {simg2raw_bin} for streaming recovery unsparse!")
+            sys.exit(1)
+        shutil.copy2(simg2raw_bin, meta_dir / "simg2raw")
+        (meta_dir / "simg2raw").chmod(0o755)
+
         update_binary = """#!/sbin/sh
 OUTFD="$2"
 ZIPFILE="$3"
@@ -679,31 +686,28 @@ ui_print() {
     echo "ui_print" > "/proc/self/fd/$OUTFD"
 }
 
-TMPDIR="/tmp/coloros_flash"
-rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
-
 ui_print "=========================================="
 ui_print " ColorOS 17 for Sony Xperia XZ1 (poplar)"
 ui_print "=========================================="
 
-flash_part() {
-    local img="$1"
-    local blk="$2"
-    ui_print "- Flashing $img..."
-    unzip -p "$ZIPFILE" "$img" > "$TMPDIR/$img" || return 1
-    if command -v simg2img >/dev/null 2>&1 && [ "$(dd if="$TMPDIR/$img" bs=4 count=1 2>/dev/null | od -An -tx4 | tr -d ' ')" = "ed26ff3a" ]; then
-        simg2img "$TMPDIR/$img" "$blk" || return 1
-    else
-        dd if="$TMPDIR/$img" of="$blk" bs=4096 || return 1
-    fi
-    rm -f "$TMPDIR/$img"
-}
+umount /system 2>/dev/null || true
+umount /system_root 2>/dev/null || true
+umount /vendor 2>/dev/null || true
 
-flash_part "boot.img" "/dev/block/bootdevice/by-name/boot" || exit 1
-flash_part "vendor.img" "/dev/block/by-name/vendor" || exit 1
-flash_part "system.img" "/dev/block/by-name/system" || exit 1
+unzip -p "$ZIPFILE" "META-INF/com/google/android/simg2raw" > /tmp/simg2raw || exit 1
+chmod 0755 /tmp/simg2raw
 
-rm -rf "$TMPDIR"
+ui_print "- Flashing boot.img..."
+unzip -p "$ZIPFILE" "boot.img" | dd of=/dev/block/bootdevice/by-name/boot bs=4096 || exit 1
+
+ui_print "- Streaming vendor.img..."
+unzip -p "$ZIPFILE" "vendor.img" | /tmp/simg2raw /dev/block/by-name/vendor || exit 1
+
+ui_print "- Streaming system.img..."
+unzip -p "$ZIPFILE" "system.img" | /tmp/simg2raw /dev/block/by-name/system || exit 1
+
+rm -f /tmp/simg2raw
+sync
 ui_print "- Done! Wipe Data if coming from another ROM."
 exit 0
 """
