@@ -238,6 +238,7 @@ def apply(context):
                 logger.info(f"  [+] Exposed /system/lib64/{dst_name} from {cands[0].name}")
 
     _extract_apex_lib("com.*os.statsd*", "lib64/libstatssocket.so", "libstatssocket.so")
+    _extract_apex_lib("com.*os.statsd*", "lib64/libstatspull.so", "libstatspull.so")
     _extract_apex_lib("com.*tethering*", "lib64/libcom.android.tethering.connectivity_native.so", "libcom.android.tethering.connectivity_native.so")
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
