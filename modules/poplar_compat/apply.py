@@ -117,13 +117,13 @@ def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
     rc_path = init_dir / "neva_bootlog.rc"
     rc_content = """# ColorOS-XZ1 persistent boot diagnostic logger
 on post-fs-data
-    mkdir /data/neva 0775 root system
+    mkdir /data/neva 0775 shell log
     start neva_bootlog
 
-service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/logcat -b all -v threadtime -f /data/neva/boot.log & while true; do /system/bin/dmesg > /data/neva/dmesg.txt; /system/bin/getprop > /data/neva/props.txt; /system/bin/sleep 2 || break; done"
-    user root
-    group root system log readproc
-    seclabel u:r:su:s0
+service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/logcat -b all -v threadtime -f /data/neva/boot.log & while true; do /system/bin/dmesg > /data/neva/dmesg.txt 2>/dev/null; /system/bin/getprop > /data/neva/props.txt; /system/bin/sleep 2 || break; done"
+    user shell
+    group shell log readproc system
+    seclabel u:r:shell:s0
     disabled
     oneshot
 """
@@ -182,7 +182,7 @@ def apply(context):
         if not lp.exists() and not lp.is_symlink():
             os.symlink(target, lp)
 
-    # 3b. Port poplar's 4.19-compatible tethering APEX (fixes reboot,bpfloader-failed)
+    # 3b. Port poplar's 4.19-compatible tethering APEX & /system/etc/bpf (fixes reboot,bpfloader-failed)
     poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
     if poplar_tethering.exists():
         apex_dir = sys_inner / "apex"
@@ -190,6 +190,13 @@ def apply(context):
             old_tether.unlink(missing_ok=True)
         shutil.copy2(poplar_tethering, apex_dir / poplar_tethering.name)
         logger.info("  [+] Ported poplar 4.19-compatible com.android.tethering.capex (fixes bpfloader)")
+
+    poplar_bpf = target_sys_inner / "etc" / "bpf"
+    if poplar_bpf.exists():
+        dst_bpf = sys_inner / "etc" / "bpf"
+        shutil.rmtree(dst_bpf, ignore_errors=True)
+        copy_tree_merge(poplar_bpf, dst_bpf, overwrite=True)
+        logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf (removed ColorOS 6.x BPF programs)")
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
     for dp in (sys_inner / "lib64" / "libdolphin.so", sys_inner / "system_ext" / "lib64" / "libdolphin.so"):

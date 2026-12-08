@@ -525,7 +525,7 @@ class PortEngine:
 
         Logger.info(f"Packing merged ColorOS system.img with mkfs.erofs (-z {comp_algo})...")
         t0 = time.time()
-        for attempt in range(1, 6):
+        for attempt in range(1, 11):
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             built = res.returncode == 0 or "Build completed." in (res.stdout or "") or "Build completed." in (res.stderr or "")
             if built and raw_sys.exists() and raw_sys.stat().st_size > 0:
@@ -533,8 +533,8 @@ class PortEngine:
                 if self.verify_erofs_image(raw_sys):
                     break
                 raw_sys.unlink(missing_ok=True)
-            if attempt == 5:
-                Logger.error(f"mkfs.erofs failed after 5 attempts:\n{res.stderr or res.stdout}")
+            if attempt == 10:
+                Logger.error(f"mkfs.erofs failed after 10 attempts:\n{res.stderr or res.stdout}")
                 sys.exit(1)
             time.sleep(1)
 
