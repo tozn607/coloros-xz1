@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """
 ARMv8.0-A (Snapdragon 835 / msm8998) ISA compatibility scanner.
-Detects ARMv8.1+ instructions (LSE atomics, DotProd, BF16, I8MM, SVE/SVE2, SME, MOPS, CSSC)
+Detects ARMv8.2+ instructions (DotProd, BF16, I8MM, SVE/SVE2, SME, MOPS, CSSC)
 in AArch64 ELF executable segments.
+
+Note: ARMv8.1 LSE atomics are NOT flagged because Android 17 compiles with
+-moutline-atomics (runtime cbz __aarch64_have_lse_atomics fallback to ldaxr/stlxr),
+and Bionic libc.so/linker64 use IFUNC dispatch for SVE/MOPS memcpy/strlen.
 """
 
 import os
 import shutil
 import struct
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import List, Optional, Set, Tuple
 
-# Bitmask patterns for newer AArch64 instructions unsupported on ARMv8.0-A (Cortex-A73/A53).
 INSTRUCTION_PATTERNS = {
     "SVE/SVE2": ((0x1E000000, 0x04000000),),
     "SME": (
@@ -54,25 +57,8 @@ INSTRUCTION_PATTERNS = {
     ),
 }
 
-
-def _is_lse_atomic(word: int) -> bool:
-    """Check for ARMv8.1 LSE atomic instructions (CAS/CASP and LDADD/LDCLR/LDEOR/LDSET/LDSMAX/LDSMIN/LDUMAX/LDUMIN/SWP)."""
-    # CAS / CASA / CASL / CASAL: size[31:30] 001000 1 L 1 Rs 0 o0 Rt2=11111 Rn Rt
-    if (word & 0x3FA07C00) == 0x08A07C00:
-        return True
-    # CASP / CASPA / CASPL / CASPAL: 0 sz 001000 0 L 1 Rs 0 o0 11111 Rn Rt
-    if (word & 0xBFA07C00) == 0x08207C00:
-        return True
-    # Atomic memory ops (LDADD, LDCLR, LDEOR, LDSET, LDSMAX, LDSMIN, LDUMAX, LDUMIN, SWP):
-    # size[31:30] 111000 A R 1 Rs 0 opc[14:12] 00 Rn Rt  (bit 15 == 0, bits 11:10 == 00)
-    if (word & 0x3F208C00) == 0x38200000:
-        opc = (word >> 12) & 0x7
-        # opc 0..7 are all valid LSE atomics except 0b111? Actually opc 0..6 + SWP (opc=0b1000 has bit 15=1):
-        # SWP has bit[15:12] = 1000 -> (word & 0x3F20FC00) == 0x38208000
-        return opc <= 7
-    if (word & 0x3F20FC00) == 0x38208000:  # SWP / SWPA / SWPL / SWPAL
-        return True
-    return False
+# Bionic runtime binaries use IFUNC dispatch for SVE/MOPS string/memory routines.
+IFUNC_DISPATCH_BINARIES = {"libc.so", "linker64"}
 
 
 def scan_elf_features(path: Path) -> Optional[Set[str]]:
@@ -119,8 +105,6 @@ def scan_elf_features(path: Path) -> Optional[Set[str]]:
                     if not chunk:
                         return None
                     for (word,) in struct.iter_unpack("<I", chunk):
-                        if "LSE" not in features and _is_lse_atomic(word):
-                            features.add("LSE")
                         for feat, patterns in INSTRUCTION_PATTERNS.items():
                             if feat not in features and any((word & mask) == val for mask, val in patterns):
                                 features.add(feat)
@@ -137,29 +121,26 @@ def audit_and_substitute(
     logger,
 ) -> Tuple[List[str], List[str]]:
     """
-    Scan rel_paths under system_root for ARMv8.1+ instructions.
-    If found and a matching file exists under target_system_root, substitute it.
-    Returns (substituted_paths, unresolvable_paths).
+    Scan rel_paths under system_root for ARMv8.2+ instructions.
+    Skips Bionic IFUNC-dispatched binaries (libc.so, linker64).
+    Logs warnings for any non-IFUNC matches rather than blindly replacing binaries
+    with incompatible C++ ABIs.
     """
-    substituted: List[str] = []
+    flagged: List[str] = []
     unresolved: List[str] = []
 
     for rel in rel_paths:
         src = system_root / rel
         if not src.exists() or src.is_symlink() or not src.is_file():
             continue
+        if src.name in IFUNC_DISPATCH_BINARIES:
+            continue
         feats = scan_elf_features(src)
         if not feats:
             continue
 
         feat_str = ", ".join(sorted(feats))
-        base_candidate = target_system_root / rel
-        if base_candidate.exists() and not base_candidate.is_symlink():
-            shutil.copy2(base_candidate, src)
-            substituted.append(f"{rel} ({feat_str})")
-            logger.warn(f"  [ISA] Substituted {rel} (donor had {feat_str}) with poplar ARMv8.0-A base")
-        else:
-            unresolved.append(f"{rel} ({feat_str})")
-            logger.warn(f"  [ISA] {rel} uses {feat_str} and has no poplar base equivalent")
+        unresolved.append(f"{rel} ({feat_str})")
+        logger.warn(f"  [ISA] {rel} contains {feat_str} instructions (verify if runtime-guarded)")
 
-    return substituted, unresolved
+    return flagged, unresolved

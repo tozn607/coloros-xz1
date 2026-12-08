@@ -89,7 +89,7 @@ def _install_boot_logger(sys_inner: Path, logger):
     rc_content = """# ColorOS-XZ1 persistent early-boot diagnostic logger
 on post-fs-data
     mkdir /cache/neva 0775 root system
-    exec_background - root log -- /system/bin/sh -c "getprop > /cache/neva/props.txt; /system/bin/logcat -b all -v threadtime -f /cache/neva/boot.log"
+    exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt; /system/bin/logcat -b all -v threadtime -f /cache/neva/boot.log"
 
 on property:sys.boot_completed=1
     exec_background - root system -- /system/bin/sh -c "getprop > /cache/neva/props.txt"
