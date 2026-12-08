@@ -8,12 +8,20 @@ echo "=== COLOROS-XZ1 BOOT DIAGNOSTIC REPORT ($(date)) ===" > "$OUT_FILE"
 
 if adb get-state >/dev/null 2>&1 || adb shell true >/dev/null 2>&1; then
     echo "[+] Device connected via ADB."
-    adb shell "mount /cache 2>/dev/null || true"
+    adb shell "mount /data 2>/dev/null || true; mount /cache 2>/dev/null || true"
 
-    if adb shell "test -f /cache/neva/boot.log" 2>/dev/null; then
-        echo "[+] Pulling /cache/neva/boot.log & props.txt..."
-        adb pull /cache/neva/boot.log "${OUT_DIR}/boot.log" >/dev/null 2>&1 || true
-        adb pull /cache/neva/props.txt "${OUT_DIR}/props.txt" >/dev/null 2>&1 || true
+    LOG_SRC=""
+    if adb shell "test -f /data/neva/boot.log -o -f /data/neva/props.txt" 2>/dev/null; then
+        LOG_SRC="/data/neva"
+    elif adb shell "test -f /cache/neva/boot.log -o -f /cache/neva/props.txt" 2>/dev/null; then
+        LOG_SRC="/cache/neva"
+    fi
+
+    if [ -n "$LOG_SRC" ]; then
+        echo "[+] Pulling logs from ${LOG_SRC}..."
+        adb pull "${LOG_SRC}/boot.log" "${OUT_DIR}/boot.log" >/dev/null 2>&1 || true
+        adb pull "${LOG_SRC}/props.txt" "${OUT_DIR}/props.txt" >/dev/null 2>&1 || true
+        adb pull "${LOG_SRC}/dmesg.txt" "${OUT_DIR}/dmesg.txt" >/dev/null 2>&1 || true
 
         echo -e "\n--- 1. SYSTEM PROPERTIES SNAPSHOT ---" >> "$OUT_FILE"
         if [ -f "${OUT_DIR}/props.txt" ]; then

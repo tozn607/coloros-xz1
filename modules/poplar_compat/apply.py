@@ -115,19 +115,20 @@ def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_bootlog.rc"
-    rc_content = """# ColorOS-XZ1 persistent post-fs boot diagnostic logger
-on post-fs
-    mkdir /cache/neva 0775 root system
-    exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt; /system/bin/logcat -b all -v threadtime -f /cache/neva/boot.log"
-
+    rc_content = """# ColorOS-XZ1 persistent boot diagnostic logger
 on post-fs-data
-    exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt"
+    mkdir /data/neva 0775 root system
+    start neva_bootlog
 
-on property:sys.boot_completed=1
-    exec_background - root system -- /system/bin/sh -c "getprop > /cache/neva/props.txt"
+service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/logcat -b all -v threadtime -f /data/neva/boot.log & while true; do /system/bin/dmesg > /data/neva/dmesg.txt; /system/bin/getprop > /data/neva/props.txt; /system/bin/sleep 2 || break; done"
+    user root
+    group root system log readproc
+    seclabel u:r:su:s0
+    disabled
+    oneshot
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc (post-fs logger)")
+    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc -> /data/neva/boot.log")
 
 
 def apply(context):
@@ -180,6 +181,15 @@ def apply(context):
         lp = sar_root / link_name
         if not lp.exists() and not lp.is_symlink():
             os.symlink(target, lp)
+
+    # 3b. Port poplar's 4.19-compatible tethering APEX (fixes reboot,bpfloader-failed)
+    poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
+    if poplar_tethering.exists():
+        apex_dir = sys_inner / "apex"
+        for old_tether in apex_dir.glob("com.*tethering*"):
+            old_tether.unlink(missing_ok=True)
+        shutil.copy2(poplar_tethering, apex_dir / poplar_tethering.name)
+        logger.info("  [+] Ported poplar 4.19-compatible com.android.tethering.capex (fixes bpfloader)")
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
     for dp in (sys_inner / "lib64" / "libdolphin.so", sys_inner / "system_ext" / "lib64" / "libdolphin.so"):
