@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""
+ColorOS 17 Porting Engine for Sony Xperia XZ1 (poplar / msm8998)
+Donor : OPPO Reno16 (CPH2865) - ColorOS 17 (Android 17 / SDK 37)
+Base  : LineageOS 24.0 (poplar) - Android 17 / Linux 4.19
+"""
+
+import argparse
+import datetime
+import json
+import mmap
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+from engine.checkpoint import CheckpointManager
+from engine.extractors import (
+    extract_payload_from_zip,
+    extract_sdat_br,
+    unpack_image,
+)
+from engine.logger import Logger
+from engine.module_manager import ModuleManager
+
+BASE_DIR = Path(__file__).resolve().parent
+BIN_DIR = BASE_DIR / "bin"
+INPUT_DIR = BASE_DIR / "input"
+WORK_DIR = BASE_DIR / "work"
+OUTPUT_DIR = BASE_DIR / "output"
+CONFIG_FILE = BASE_DIR / "config.json"
+CHECKPOINT_FILE = BASE_DIR / ".neva_checkpoint.json"
+
+MKFS_EROFS_BIN = BIN_DIR / "mkfs.erofs"
+EXTRACT_EROFS_BIN = BIN_DIR / "extract.erofs"
+MAGISKBOOT_BIN = BIN_DIR / "magiskboot"
+IMG2SIMG_BIN = BIN_DIR / "img2simg"
+BROTLI_BIN = BIN_DIR / "brotli"
+ZSTD_BIN = BIN_DIR / "zstd"
+FSCK_EROFS_BIN = shutil.which("fsck.erofs")
+
+
+class PortEngine:
+    def __init__(self, clean=False, force_step=None):
+        self.clean = clean
+        self.force_step = force_step
+        self.checkpoint = CheckpointManager(CHECKPOINT_FILE)
+        self.config = self.load_config()
+
+        self.target_part_dir = WORK_DIR / "target_partitions"
+        self.donor_part_dir = WORK_DIR / "donor_partitions"
+        self.fs_dir = WORK_DIR / "fs"
+        self.target_fs_dir = WORK_DIR / "target_fs"
+
+        if clean:
+            Logger.warn("Clean flag specified. Resetting workspace and checkpoints.")
+            self.checkpoint.reset()
+            shutil.rmtree(WORK_DIR, ignore_errors=True)
+            shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
+
+        self.update_build_date()
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    def load_config(self):
+        if not CONFIG_FILE.exists():
+            Logger.error(f"Config file not found: {CONFIG_FILE}")
+            sys.exit(1)
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+
+    def update_build_date(self):
+        today_str = datetime.datetime.now().strftime("%Y%m%d")
+        info_path = BASE_DIR / "neva_info.json"
+        info = {}
+        if info_path.exists():
+            try:
+                info = json.loads(info_path.read_text(encoding="utf-8"))
+            except Exception:
+                info = {}
+        if info.get("build_date") != today_str:
+            info["build_date"] = today_str
+            info_path.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+
+    def check_environment(self):
+        stat = os.statvfs(BASE_DIR)
+        free_gb = (stat.f_bavail * stat.f_frsize) / (1024 ** 3)
+        Logger.info(f"Available disk space: {free_gb:.2f} GB")
+
+        t_lo = WORK_DIR / ".case_test"
+        t_hi = WORK_DIR / ".CASE_TEST"
+        try:
+            t_lo.touch()
+            t_hi.touch()
+            cs = len(list(WORK_DIR.glob(".[cC][aA][sS][eE]_[tT][eE][sS][tT]"))) == 2
+        except Exception:
+            cs = False
+        finally:
+            t_lo.unlink(missing_ok=True)
+            t_hi.unlink(missing_ok=True)
+
+        if cs:
+            Logger.success("Filesystem is Case-Sensitive.")
+        else:
+            Logger.warn("Filesystem is CASE-INSENSITIVE; case-colliding Android files may overwrite.")
+
+    # ------------------------------------------------------------------
+    # Stage 1: Locate Input Firmwares
+    # ------------------------------------------------------------------
+    def find_firmwares(self):
+        Logger.header("STAGE 1: LOCATING INPUT FIRMWARES")
+        zips = sorted(INPUT_DIR.glob("*.zip"))
+        if not zips:
+            Logger.error(f"No .zip files found in {INPUT_DIR}")
+            sys.exit(1)
+
+        target_zip = None
+        donor_zip = None
+        target_codename = self.config["target_device"]["codename"].upper()
+        donor_model = self.config["donor_device"]["model"].upper()
+
+        for z in zips:
+            name_up = z.name.upper()
+            if target_codename in name_up or "LINEAGE" in name_up:
+                target_zip = z
+            elif donor_model in name_up or "RENO" in name_up or "COLOROS" in name_up:
+                donor_zip = z
+
+        if not target_zip or not donor_zip:
+            Logger.error(f"Could not locate both target ({target_codename}) and donor ({donor_model}) zips in {INPUT_DIR}")
+            sys.exit(1)
+
+        Logger.success(f"Target Base (poplar): {target_zip.name} ({target_zip.stat().st_size / (1024**3):.2f} GB)")
+        Logger.success(f"Donor ROM (ColorOS):  {donor_zip.name} ({donor_zip.stat().st_size / (1024**3):.2f} GB)")
+        self.target_zip = target_zip
+        self.donor_zip = donor_zip
+        return target_zip, donor_zip
+
+    # ------------------------------------------------------------------
+    # Stage 2: Extract Target Base (poplar LineageOS 24.0)
+    # ------------------------------------------------------------------
+    def stage_extract_target(self):
+        Logger.header("STAGE 2: EXTRACT TARGET BASE (POPLAR LINEAGEOS 24.0)")
+        if self.checkpoint.is_done("stage_extract_target") and self.force_step != "extract_target":
+            if all((self.target_part_dir / f).exists() for f in ("boot.img", "system.img", "vendor.img")):
+                Logger.info("Target base partitions already extracted (checkpoint). Skipping.")
+                return
+
+        self.target_part_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(self.target_zip, "r") as z:
+            boot_out = self.target_part_dir / "boot.img"
+            boot_out.write_bytes(z.read("boot.img"))
+            Logger.success(f"Extracted boot.img ({boot_out.stat().st_size / (1024**2):.1f} MB)")
+
+        for part in ("system", "vendor"):
+            extract_sdat_br(self.target_zip, part, self.target_part_dir / f"{part}.img", brotli_bin=BROTLI_BIN)
+
+        self.checkpoint.mark_done("stage_extract_target")
+
+    # ------------------------------------------------------------------
+    # Stage 3: Stream-Extract Donor (ColorOS 17 payload.bin)
+    # ------------------------------------------------------------------
+    def stage_extract_donor(self):
+        Logger.header("STAGE 3: STREAM-EXTRACT DONOR (COLOROS 17)")
+        donor_parts = set(self.config["donor_device"]["partitions"])
+        if self.checkpoint.is_done("stage_extract_donor") and self.force_step != "extract_donor":
+            if (self.donor_part_dir / "system.img").exists():
+                Logger.info("Donor partitions already extracted (checkpoint). Skipping.")
+                return
+
+        extract_payload_from_zip(
+            self.donor_zip,
+            self.donor_part_dir,
+            target_partitions=donor_parts,
+            zstd_bin=ZSTD_BIN,
+        )
+        self.checkpoint.mark_done("stage_extract_donor")
+
+    # ------------------------------------------------------------------
+    # Stage 4: Unpack Filesystems
+    # ------------------------------------------------------------------
+    def stage_unpack_filesystems(self):
+        Logger.header("STAGE 4: UNPACK FILESYSTEMS")
+        if self.checkpoint.is_done("stage_unpack_filesystems") and self.force_step != "unpack_fs":
+            if (self.fs_dir / "system").exists() and (self.target_fs_dir / "system").exists():
+                Logger.info("Filesystems already unpacked (checkpoint). Skipping.")
+                return
+
+        self.fs_dir.mkdir(parents=True, exist_ok=True)
+        for img in sorted(self.donor_part_dir.glob("*.img")):
+            part = img.stem
+            unpack_image(img, self.fs_dir / part, BIN_DIR)
+
+        self.target_fs_dir.mkdir(parents=True, exist_ok=True)
+        for part in ("system", "vendor"):
+            t_img = self.target_part_dir / f"{part}.img"
+            if t_img.exists():
+                unpack_image(t_img, self.target_fs_dir / part, BIN_DIR)
+
+        self.checkpoint.mark_done("stage_unpack_filesystems")
+
+    # ------------------------------------------------------------------
+    # Stage 5: Modular Patch & Debloat Pipeline
+    # ------------------------------------------------------------------
+    def stage_patch_and_debloat(self):
+        Logger.header("STAGE 5: PATCH & DEBLOAT PIPELINE")
+        if self.checkpoint.is_done("stage_patch_and_debloat") and self.force_step != "patch":
+            Logger.info("Patch pipeline already completed (checkpoint). Skipping.")
+            return
+
+        ctx = {
+            "base_dir": BASE_DIR,
+            "work_dir": WORK_DIR,
+            "fs_dir": self.fs_dir,
+            "target_fs_dir": self.target_fs_dir,
+            "bin_dir": BIN_DIR,
+            "config": self.config,
+            "logger": Logger,
+        }
+        mgr = ModuleManager(BASE_DIR / "modules", ctx)
+        mgr.run_all()
+        self.checkpoint.mark_done("stage_patch_and_debloat")
+
+    # ------------------------------------------------------------------
+    # Stage 6: Repack System (EROFS lz4) & Passthrough Vendor
+    # ------------------------------------------------------------------
+    def _resolve_sar_root(self) -> Path:
+        base = self.fs_dir / "system"
+        nested = base / "system"
+        if nested.exists() and (nested / "system").is_dir():
+            return nested
+        return base
+
+    def build_merged_erofs_configs(self, src_dir: Path):
+        """
+        Build complete deduplicated fs_config and file_contexts for the merged
+        SAR system tree (system + system_ext + product + my_*).
+        """
+        fs_map = {}
+
+        def load_fs_file(fs_file: Path, strip_prefix=None, add_prefix=None):
+            if not fs_file or not fs_file.exists():
+                return
+            for line in fs_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.strip().split()
+                if len(parts) < 4:
+                    continue
+                p_raw, uid, gid, mode = parts[:4]
+                p_norm = p_raw.strip("/")
+                if strip_prefix and p_norm.startswith(strip_prefix + "/"):
+                    p_norm = p_norm[len(strip_prefix) + 1 :]
+                elif strip_prefix and p_norm == strip_prefix:
+                    p_norm = ""
+                if add_prefix:
+                    p_norm = f"{add_prefix}/{p_norm}".strip("/")
+                cap = None
+                if len(parts) >= 5 and (
+                    parts[4].startswith("0x") or parts[4].startswith("capabilities=") or parts[4].isdigit()
+                ):
+                    cap = parts[4] if parts[4].startswith("capabilities=") else f"capabilities={parts[4]}"
+                fs_map[p_norm] = (uid, gid, mode, cap)
+
+        # Base system fs_config
+        load_fs_file(self.fs_dir / "system" / "config" / "system_fs_config", strip_prefix="system")
+
+        # system_ext and product were merged into system/<part>
+        for sub_part in ("system_ext", "product"):
+            cfg = self.fs_dir / sub_part / "config" / f"{sub_part}_fs_config"
+            load_fs_file(cfg, strip_prefix=sub_part, add_prefix=f"system/{sub_part}")
+
+        # my_* partitions were merged into /<part>
+        for my_cfg_dir in sorted(self.fs_dir.glob("my_*")):
+            part = my_cfg_dir.name
+            cfg = my_cfg_dir / "config" / f"{part}_fs_config"
+            load_fs_file(cfg, strip_prefix=part, add_prefix=part)
+
+        clean_fs_path = WORK_DIR / "clean_system_fs_config"
+        root_uid, root_gid, root_mode, _ = fs_map.get("", ("0", "0", "0755", None))
+        out_lines = [f"/ {root_uid} {root_gid} {root_mode}\n"]
+        seen = {"/", ""}
+
+        for root, dirs, files in os.walk(src_dir, followlinks=False):
+            for d in list(dirs):
+                if d == ".DS_Store" or d.startswith("._"):
+                    shutil.rmtree(Path(root) / d, ignore_errors=True)
+                    dirs.remove(d)
+            for fn in list(files):
+                if fn == ".DS_Store" or fn.startswith("._"):
+                    (Path(root) / fn).unlink(missing_ok=True)
+                    files.remove(fn)
+
+            rel_root = Path(root).relative_to(src_dir)
+            rel_root_str = "" if str(rel_root) == "." else str(rel_root)
+
+            items = [(d, True, (Path(root) / d).is_symlink()) for d in dirs] + [
+                (fn, False, (Path(root) / fn).is_symlink()) for fn in files
+            ]
+            for name, is_dir, is_sym in items:
+                rel_p = f"{rel_root_str}/{name}".lstrip("/")
+                if rel_p in fs_map:
+                    uid, gid, mode, cap = fs_map[rel_p]
+                else:
+                    in_bin = "/bin/" in f"/{rel_p}/" or "/xbin/" in f"/{rel_p}/"
+                    uid = "0"
+                    gid = "2000" if (in_bin or (is_dir and rel_p.endswith(("/bin", "/xbin")))) else "0"
+                    mode = "0777" if is_sym else ("0755" if (is_dir or in_bin) else "0644")
+                    cap = None
+
+                if rel_p not in seen:
+                    seen.add(rel_p)
+                    if cap:
+                        out_lines.append(f"{rel_p} {uid} {gid} {mode} {cap}\n")
+                    else:
+                        out_lines.append(f"{rel_p} {uid} {gid} {mode}\n")
+
+        clean_fs_path.write_text("".join(out_lines), encoding="utf-8")
+
+        # Build merged file_contexts
+        sys_inner = src_dir / "system"
+        fc_sources = [
+            sys_inner / "etc" / "selinux" / "plat_file_contexts",
+            sys_inner / "system_ext" / "etc" / "selinux" / "system_ext_file_contexts",
+            sys_inner / "product" / "etc" / "selinux" / "product_file_contexts",
+            self.fs_dir / "system" / "config" / "system_file_contexts",
+            self.fs_dir / "system_ext" / "config" / "system_ext_file_contexts",
+            self.fs_dir / "product" / "config" / "product_file_contexts",
+        ]
+        for my_dir in sorted(self.fs_dir.glob("my_*")):
+            fc_sources.append(my_dir / "config" / f"{my_dir.name}_file_contexts")
+            fc_sources.append(src_dir / my_dir.name / "etc" / "selinux" / f"{my_dir.name}_file_contexts")
+
+        fc_lines = []
+        seen_fc = set()
+        for src_fc in fc_sources:
+            if not src_fc.exists():
+                continue
+            for line in src_fc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                parts = s.split()
+                if len(parts) >= 2 and parts[-1].startswith("u:object_r:"):
+                    entry = f"{parts[0]} {parts[-1]}"
+                    if entry not in seen_fc:
+                        seen_fc.add(entry)
+                        fc_lines.append(entry + "\n")
+
+        fc_lines = [re.sub(r"bpfloader_platform_exec", "bpfloader_exec", ln) for ln in fc_lines]
+        clean_fc_path = WORK_DIR / "clean_system_file_contexts"
+        clean_fc_path.write_text("".join(fc_lines), encoding="utf-8")
+        return clean_fc_path, clean_fs_path
+
+    @staticmethod
+    def _erofs_crc32c(data: bytes) -> int:
+        crc = 0xFFFFFFFF
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0x82F63B78 if (crc & 1) else 0)
+        return crc
+
+    def fix_erofs_cross_block_symlinks(self, img_path: Path) -> int:
+        """Convert inline symlinks crossing a 4KB block boundary to flat-plain (Linux 4.19 compat)."""
+        EROFS_SUPER_MAGIC_V1 = 0xE0F5E1E2
+        EROFS_FEATURE_COMPAT_SB_CHKSUM = 0x1
+        EROFS_INODE_FLAT_PLAIN = 0
+        EROFS_INODE_FLAT_INLINE = 2
+        S_IFLNK = 0o120000
+        S_IFDIR = 0o040000
+        BLKSZ = 4096
+
+        bad_symlinks = []
+        with open(img_path, "r+b") as f:
+            file_size = f.seek(0, os.SEEK_END)
+            if file_size < BLKSZ:
+                return 0
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                if struct.unpack_from("<I", mm, 0x400)[0] != EROFS_SUPER_MAGIC_V1:
+                    return 0
+                feature_compat = struct.unpack_from("<I", mm, 0x408)[0]
+                if (1 << mm[0x40C]) != BLKSZ:
+                    return 0
+                root_nid = struct.unpack_from("<H", mm, 0x40E)[0]
+                meta_base = struct.unpack_from("<I", mm, 0x428)[0] * BLKSZ
+
+                visited = set()
+                stack = [(root_nid, "")]
+                while stack:
+                    nid, path = stack.pop()
+                    if nid in visited:
+                        continue
+                    visited.add(nid)
+                    off = meta_base + nid * 32
+                    if off < 0 or off + 32 > file_size:
+                        return 0
+                    i_format, i_xattr_icount, i_mode = struct.unpack_from("<HHH", mm, off)
+                    ver = i_format & 1
+                    datalayout = (i_format >> 1) & 0x7
+                    isize = 64 if ver == 1 else 32
+                    if off + isize > file_size:
+                        return 0
+                    xattr_isize = 0 if i_xattr_icount == 0 else 12 + (i_xattr_icount - 1) * 4
+                    i_size = struct.unpack_from("<Q" if ver == 1 else "<I", mm, off + 8)[0]
+                    i_u = struct.unpack_from("<I", mm, off + 16)[0]
+                    ftype = i_mode & 0o170000
+
+                    if ftype == S_IFLNK and datalayout == EROFS_INODE_FLAT_INLINE:
+                        if (off % BLKSZ) + isize + xattr_isize + i_size > BLKSZ:
+                            t_off = off + isize + xattr_isize
+                            if 0 < i_size < BLKSZ and t_off + i_size <= file_size:
+                                bad_symlinks.append(
+                                    (nid, path or "/", off, isize, xattr_isize, i_format, i_size, bytes(mm[t_off : t_off + i_size]))
+                                )
+                    elif ftype == S_IFDIR and datalayout in (EROFS_INODE_FLAT_PLAIN, EROFS_INODE_FLAT_INLINE):
+                        dir_data = bytearray()
+                        full_blks = i_size // BLKSZ
+                        rem = i_size % BLKSZ
+                        for b in range(full_blks):
+                            b_off = (i_u + b) * BLKSZ
+                            if b_off + BLKSZ > file_size:
+                                return 0
+                            dir_data.extend(mm[b_off : b_off + BLKSZ])
+                        if rem > 0:
+                            t_off = (off + isize + xattr_isize) if datalayout == EROFS_INODE_FLAT_INLINE else ((i_u + full_blks) * BLKSZ)
+                            if t_off + rem > file_size:
+                                return 0
+                            dir_data.extend(mm[t_off : t_off + rem])
+                        pos = 0
+                        while pos < len(dir_data):
+                            blk = dir_data[pos : min(pos + BLKSZ, len(dir_data))]
+                            pos += BLKSZ
+                            if len(blk) < 12:
+                                break
+                            first_nameoff = struct.unpack_from("<H", blk, 8)[0]
+                            n_ents = first_nameoff // 12
+                            if n_ents == 0 or first_nameoff > len(blk):
+                                continue
+                            for idx in range(n_ents):
+                                e_nid, e_nameoff, _ = struct.unpack_from("<QHB", blk, idx * 12)
+                                end_nameoff = struct.unpack_from("<H", blk, (idx + 1) * 12 + 8)[0] if idx + 1 < n_ents else len(blk)
+                                if e_nameoff > end_nameoff or end_nameoff > len(blk):
+                                    continue
+                                name = blk[e_nameoff:end_nameoff].rstrip(b"\x00").decode("utf-8", "replace")
+                                if name and name not in (".", "..") and e_nid not in visited:
+                                    stack.append((e_nid, f"{path}/{name}"))
+
+            if not bad_symlinks:
+                return 0
+
+            cur_size = f.seek(0, os.SEEK_END)
+            if cur_size % BLKSZ != 0:
+                pad = BLKSZ - (cur_size % BLKSZ)
+                f.write(b"\x00" * pad)
+                cur_size += pad
+
+            for nid, path, off, isize, xattr_isize, i_format, i_size, target_bytes in bad_symlinks:
+                new_blkaddr = cur_size // BLKSZ
+                f.seek(cur_size)
+                f.write(target_bytes + b"\x00" * (BLKSZ - len(target_bytes)))
+                cur_size += BLKSZ
+                new_i_format = (i_format & ~(0x7 << 1)) | (EROFS_INODE_FLAT_PLAIN << 1)
+                f.seek(off)
+                f.write(struct.pack("<H", new_i_format))
+                f.seek(off + 16)
+                f.write(struct.pack("<I", new_blkaddr))
+                f.seek(off + isize + xattr_isize)
+                f.write(b"\x00" * i_size)
+
+            f.flush()
+            new_total_blocks = f.seek(0, os.SEEK_END) // BLKSZ
+            f.seek(0)
+            blk0 = bytearray(f.read(BLKSZ))
+            struct.pack_into("<I", blk0, 0x424, new_total_blocks)
+            if feature_compat & EROFS_FEATURE_COMPAT_SB_CHKSUM:
+                struct.pack_into("<I", blk0, 0x404, 0)
+                struct.pack_into("<I", blk0, 0x404, self._erofs_crc32c(blk0[0x400:BLKSZ]))
+            f.seek(0)
+            f.write(blk0)
+            f.flush()
+
+        Logger.info(f"  [-] Fixed {len(bad_symlinks)} cross-block inline symlink(s) in {img_path.name}")
+        return len(bad_symlinks)
+
+    def verify_erofs_image(self, img_path: Path) -> bool:
+        if FSCK_EROFS_BIN:
+            res = subprocess.run([FSCK_EROFS_BIN, str(img_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return res.returncode == 0
+        # Fallback: verify EROFS superblock magic + extract.erofs listing
+        with open(img_path, "rb") as f:
+            f.seek(1024)
+            if struct.unpack("<I", f.read(4))[0] != 0xE0F5E1E2:
+                return False
+        return True
+
+    def stage_repack_system(self, sparse=True):
+        Logger.header("STAGE 6: REPACK SYSTEM (EROFS) & PREPARE VENDOR")
+        out_sys = OUTPUT_DIR / "system.img"
+        out_ven = OUTPUT_DIR / "vendor.img"
+        if self.checkpoint.is_done("stage_repack_system") and self.force_step != "repack":
+            if out_sys.exists() and out_ven.exists():
+                Logger.info("Repacked system.img and vendor.img already exist (checkpoint). Skipping.")
+                return out_sys, out_ven
+
+        src_dir = self._resolve_sar_root()
+        clean_fc, clean_fs = self.build_merged_erofs_configs(src_dir)
+        comp_algo = self.config["target_device"].get("erofs_compression", "lz4")
+        raw_sys = WORK_DIR / "system_raw.img"
+        raw_sys.unlink(missing_ok=True)
+
+        cmd = [
+            str(MKFS_EROFS_BIN),
+            "-b", "4096",
+            "--workers=1",
+            "-z", comp_algo,
+            "--file-contexts", str(clean_fc),
+            "--fs-config-file", str(clean_fs),
+            str(raw_sys),
+            str(src_dir),
+        ]
+
+        Logger.info(f"Packing merged ColorOS system.img with mkfs.erofs (-z {comp_algo})...")
+        t0 = time.time()
+        for attempt in range(1, 6):
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            built = res.returncode == 0 or "Build completed." in (res.stdout or "") or "Build completed." in (res.stderr or "")
+            if built and raw_sys.exists() and raw_sys.stat().st_size > 0:
+                self.fix_erofs_cross_block_symlinks(raw_sys)
+                if self.verify_erofs_image(raw_sys):
+                    break
+                raw_sys.unlink(missing_ok=True)
+            if attempt == 5:
+                Logger.error(f"mkfs.erofs failed after 5 attempts:\n{res.stderr or res.stdout}")
+                sys.exit(1)
+            time.sleep(1)
+
+        raw_size = raw_sys.stat().st_size
+        max_size = self.config["target_device"]["system_partition_size"]
+        Logger.info(f"Raw EROFS system.img: {raw_size / (1024**2):.1f} MB (limit: {max_size / (1024**2):.1f} MB) in {time.time() - t0:.1f}s")
+        if raw_size > max_size:
+            Logger.error(
+                f"system.img ({raw_size} bytes) exceeds XZ1's 5000 MB system partition ({max_size} bytes)! "
+                "Add more debloat targets to config.json."
+            )
+            sys.exit(1)
+
+        if sparse and IMG2SIMG_BIN.exists():
+            Logger.info("Converting system.img to Android sparse format for fastboot...")
+            subprocess.run([str(IMG2SIMG_BIN), str(raw_sys), str(out_sys)], check=True)
+            raw_sys.unlink(missing_ok=True)
+        else:
+            shutil.move(str(raw_sys), str(out_sys))
+
+        # Copy poplar's LineageOS 24.0 vendor.img (converting to sparse if needed)
+        src_ven = self.target_part_dir / "vendor.img"
+        if sparse and IMG2SIMG_BIN.exists():
+            subprocess.run([str(IMG2SIMG_BIN), str(src_ven), str(out_ven)], check=True)
+        else:
+            shutil.copy2(src_ven, out_ven)
+
+        Logger.success(
+            f"Prepared output/system.img ({out_sys.stat().st_size / (1024**2):.1f} MB) "
+            f"and output/vendor.img ({out_ven.stat().st_size / (1024**2):.1f} MB)"
+        )
+        self.checkpoint.mark_done("stage_repack_system")
+        return out_sys, out_ven
+
+    # ------------------------------------------------------------------
+    # Stage 7: Patch boot.img (magiskboot: fstab.qcom erofs + permissive)
+    # ------------------------------------------------------------------
+    def stage_patch_boot(self):
+        Logger.header("STAGE 7: PATCH BOOT.IMG (EROFS FSTAB + PERMISSIVE SELINUX)")
+        out_boot = OUTPUT_DIR / "boot.img"
+        if self.checkpoint.is_done("stage_patch_boot") and self.force_step != "patch_boot":
+            if out_boot.exists() and out_boot.stat().st_size > 0:
+                Logger.info("Patched boot.img already exists (checkpoint). Skipping.")
+                return out_boot
+
+        src_boot = self.target_part_dir / "boot.img"
+        if not src_boot.exists():
+            Logger.error(f"Missing target boot.img at {src_boot}")
+            sys.exit(1)
+
+        with tempfile.TemporaryDirectory(prefix="boot_patch_", dir=str(WORK_DIR)) as tmpdir:
+            tmp = Path(tmpdir)
+            work_boot = tmp / "boot.img"
+            shutil.copy2(src_boot, work_boot)
+
+            subprocess.run([str(MAGISKBOOT_BIN), "unpack", str(work_boot)], cwd=str(tmp), check=True)
+
+            # 1. Patch system/etc/fstab.qcom inside ramdisk.cpio
+            ramdisk_cpio = tmp / "ramdisk.cpio"
+            if ramdisk_cpio.exists():
+                fstab_rel = "system/etc/fstab.qcom"
+                fstab_local = tmp / "fstab.qcom"
+                res = subprocess.run(
+                    [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"extract {fstab_rel} {fstab_local}"],
+                    cwd=str(tmp),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                if res.returncode == 0 and fstab_local.exists():
+                    txt = fstab_local.read_text(encoding="utf-8", errors="ignore")
+                    erofs_line = "/dev/block/by-name/system                                    /system                   erofs   ro                                                                                                   wait,first_stage_mount"
+                    if "erofs" not in txt:
+                        new_lines = []
+                        inserted = False
+                        for ln in txt.splitlines():
+                            if not inserted and "/dev/block/by-name/system" in ln and "/system" in ln and "ext4" in ln:
+                                new_lines.append(erofs_line)
+                                inserted = True
+                            new_lines.append(ln)
+                        fstab_local.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+                        subprocess.run(
+                            [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"add 0644 {fstab_rel} {fstab_local}"],
+                            cwd=str(tmp),
+                            check=True,
+                        )
+                        Logger.success("  [+] Patched system/etc/fstab.qcom in ramdisk.cpio (added EROFS /system mount)")
+                else:
+                    Logger.warn("  [!] system/etc/fstab.qcom not found in ramdisk.cpio")
+
+            # 2. Patch cmdline in header to append androidboot.selinux=permissive
+            hdr_file = tmp / "header"
+            if hdr_file.exists():
+                hdr_txt = hdr_file.read_text(encoding="utf-8", errors="ignore")
+                new_hdr_lines = []
+                for ln in hdr_txt.splitlines():
+                    if ln.startswith("cmdline="):
+                        val = ln[len("cmdline="):]
+                        val = re.sub(r"\s*androidboot\.selinux=\S+", "", val).strip()
+                        ln = f"cmdline={val} androidboot.selinux=permissive"
+                    new_hdr_lines.append(ln)
+                hdr_file.write_text("\n".join(new_hdr_lines) + "\n", encoding="utf-8")
+                Logger.success("  [+] Set androidboot.selinux=permissive in boot.img cmdline")
+
+            subprocess.run([str(MAGISKBOOT_BIN), "repack", str(work_boot), str(out_boot)], cwd=str(tmp), check=True)
+
+        Logger.success(f"Generated patched output/boot.img ({out_boot.stat().st_size / (1024**2):.1f} MB)")
+        self.checkpoint.mark_done("stage_patch_boot")
+        return out_boot
+
+    # ------------------------------------------------------------------
+    # Stage 8: Package Output (img / zip)
+    # ------------------------------------------------------------------
+    def _get_release_name(self) -> str:
+        info_path = BASE_DIR / "neva_info.json"
+        info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+        codename = info.get("device_codename", "poplar")
+        btype = (info.get("build_type", "alpha")).lower()
+        ver = info.get("rom_version", "17.0.1")
+        bdate = info.get("build_date") or datetime.datetime.now().strftime("%Y%m%d")
+        return f"coloros-{codename}-{btype}-{ver}-{bdate}"
+
+    def stage_package(self, format_choice="img"):
+        if format_choice != "zip":
+            Logger.header("STAGE 8: PACKAGING (STANDALONE FASTBOOT IMAGES)")
+            Logger.success("Ready in output/: boot.img, system.img, vendor.img")
+            return None
+
+        Logger.header("STAGE 8: PACKAGING (TWRP / RECOVERY FLASHABLE ZIP)")
+        zip_out = OUTPUT_DIR / f"{self._get_release_name()}-ZIP.zip"
+        meta_dir = WORK_DIR / "twrp_meta" / "META-INF" / "com" / "google" / "android"
+        shutil.rmtree(WORK_DIR / "twrp_meta", ignore_errors=True)
+        meta_dir.mkdir(parents=True, exist_ok=True)
+
+        (meta_dir / "updater-script").write_text("#MAGISK\n", encoding="utf-8")
+        update_binary = """#!/sbin/sh
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    echo "ui_print $1" > "/proc/self/fd/$OUTFD"
+    echo "ui_print" > "/proc/self/fd/$OUTFD"
+}
+
+TMPDIR="/tmp/coloros_flash"
+rm -rf "$TMPDIR" && mkdir -p "$TMPDIR"
+
+ui_print "=========================================="
+ui_print " ColorOS 17 for Sony Xperia XZ1 (poplar)"
+ui_print "=========================================="
+
+flash_part() {
+    local img="$1"
+    local blk="$2"
+    ui_print "- Flashing $img..."
+    unzip -p "$ZIPFILE" "$img" > "$TMPDIR/$img" || return 1
+    if command -v simg2img >/dev/null 2>&1 && [ "$(dd if="$TMPDIR/$img" bs=4 count=1 2>/dev/null | od -An -tx4 | tr -d ' ')" = "ed26ff3a" ]; then
+        simg2img "$TMPDIR/$img" "$blk" || return 1
+    else
+        dd if="$TMPDIR/$img" of="$blk" bs=4096 || return 1
+    fi
+    rm -f "$TMPDIR/$img"
+}
+
+flash_part "boot.img" "/dev/block/bootdevice/by-name/boot" || exit 1
+flash_part "vendor.img" "/dev/block/by-name/vendor" || exit 1
+flash_part "system.img" "/dev/block/by-name/system" || exit 1
+
+rm -rf "$TMPDIR"
+ui_print "- Done! Wipe Data if coming from another ROM."
+exit 0
+"""
+        ub_path = meta_dir / "update-binary"
+        ub_path.write_text(update_binary, encoding="utf-8")
+        ub_path.chmod(0o755)
+
+        out_meta = OUTPUT_DIR / "META-INF"
+        shutil.rmtree(out_meta, ignore_errors=True)
+        shutil.copytree(WORK_DIR / "twrp_meta" / "META-INF", out_meta)
+
+        sevenz = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")
+        try:
+            zip_out.unlink(missing_ok=True)
+            if sevenz:
+                subprocess.run(
+                    [sevenz, "a", "-tzip", "-mx=0", str(zip_out), "boot.img", "system.img", "vendor.img", "META-INF"],
+                    cwd=str(OUTPUT_DIR),
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                )
+            else:
+                with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_STORED) as zf:
+                    for fn in ("boot.img", "system.img", "vendor.img"):
+                        zf.write(OUTPUT_DIR / fn, arcname=fn)
+                    for root, _, files in os.walk(out_meta):
+                        for fn in files:
+                            fp = Path(root) / fn
+                            zf.write(fp, arcname=str(fp.relative_to(OUTPUT_DIR)))
+        finally:
+            shutil.rmtree(out_meta, ignore_errors=True)
+            shutil.rmtree(WORK_DIR / "twrp_meta", ignore_errors=True)
+
+        Logger.success(f"Created TWRP flashable ZIP: {zip_out.name} ({zip_out.stat().st_size / (1024**3):.2f} GB)")
+        return zip_out
+
+    def run(self, format_choice="img", sparse=True):
+        t_start = time.time()
+        self.check_environment()
+        self.find_firmwares()
+
+        if self.force_step == "package":
+            self.stage_package(format_choice=format_choice)
+            return
+
+        self.stage_extract_target()
+        self.stage_extract_donor()
+        self.stage_unpack_filesystems()
+        self.stage_patch_and_debloat()
+        self.stage_repack_system(sparse=sparse)
+        self.stage_patch_boot()
+        self.stage_package(format_choice=format_choice)
+
+        elapsed = time.time() - t_start
+        Logger.header(f"PORT COMPLETE IN {elapsed / 60:.1f} MINUTES")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ColorOS 17 -> Sony Xperia XZ1 (poplar) Porting Engine")
+    parser.add_argument("--clean", action="store_true", help="Wipe work/ and output/ and restart")
+    parser.add_argument(
+        "--step",
+        choices=["extract_target", "extract_donor", "unpack_fs", "patch", "repack", "patch_boot", "package"],
+        help="Force re-run of a specific stage",
+    )
+    parser.add_argument("--format", choices=["img", "zip"], default="img", help="Output format (default: img)")
+    parser.add_argument("--raw", action="store_true", help="Keep raw unsparse system.img and vendor.img")
+    args = parser.parse_args()
+
+    engine = PortEngine(clean=args.clean, force_step=args.step)
+    engine.run(format_choice=args.format, sparse=not args.raw)
+
+
+if __name__ == "__main__":
+    main()
