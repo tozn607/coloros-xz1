@@ -590,7 +590,7 @@ class PortEngine:
             work_boot = tmp / "boot.img"
             shutil.copy2(src_boot, work_boot)
 
-            subprocess.run([str(MAGISKBOOT_BIN), "unpack", str(work_boot)], cwd=str(tmp), check=True)
+            subprocess.run([str(MAGISKBOOT_BIN), "unpack", "-h", str(work_boot)], cwd=str(tmp), check=True)
 
             # 1. Patch system/etc/fstab.qcom inside ramdisk.cpio
             ramdisk_cpio = tmp / "ramdisk.cpio"
