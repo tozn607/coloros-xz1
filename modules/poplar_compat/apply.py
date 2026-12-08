@@ -83,20 +83,54 @@ def _patch_oplus_bindermonitor(sys_inner: Path, logger):
         logger.info("  [+] Applied OPLUS liboplusbindermonitor.so hexpatch")
 
 
-def _install_boot_logger(sys_inner: Path, logger):
+def _patch_fstab_text(txt: str) -> str:
+    erofs_line = (
+        "/dev/block/by-name/system                                    "
+        "/system                   erofs   ro"
+        "                                                                                                   "
+        "wait,first_stage_mount"
+    )
+    if "erofs" not in txt:
+        new_lines = []
+        inserted = False
+        for ln in txt.splitlines():
+            if not inserted and "/dev/block/by-name/system" in ln and "/system" in ln and "ext4" in ln:
+                new_lines.append(erofs_line)
+                inserted = True
+            new_lines.append(ln)
+        txt = "\n".join(new_lines) + "\n"
+    txt = re.sub(r",?fileencryption=[^, \t\r\n]+", "", txt)
+    txt = re.sub(r",,+", ",", txt)
+    txt = re.sub(r",([ \t])", r"\1", txt)
+    return txt
+
+
+def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
+    vendor_fstab = target_vendor / "etc" / "fstab.qcom"
+    if vendor_fstab.exists():
+        sys_fstab = sys_inner / "etc" / "fstab.qcom"
+        sys_fstab.write_text(_patch_fstab_text(vendor_fstab.read_text(encoding="utf-8", errors="ignore")), encoding="utf-8")
+        logger.info("  [+] Installed /system/etc/fstab.qcom (EROFS + no fileencryption=ice)")
+
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_bootlog.rc"
-    rc_content = """# ColorOS-XZ1 persistent early-boot diagnostic logger
-on post-fs-data
+    rc_content = """# ColorOS-XZ1 early-fs fstab bind-mount & persistent boot diagnostic logger
+on early-fs
+    mount none /system/etc/fstab.qcom /vendor/etc/fstab.qcom bind
+
+on post-fs
     mkdir /cache/neva 0775 root system
     exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt; /system/bin/logcat -b all -v threadtime -f /cache/neva/boot.log"
+
+on post-fs-data
+    exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt"
 
 on property:sys.boot_completed=1
     exec_background - root system -- /system/bin/sh -c "getprop > /cache/neva/props.txt"
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc -> /cache/neva/boot.log")
+    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc (early-fs fstab bind + post-fs logger)")
 
 
 def apply(context):
@@ -267,8 +301,8 @@ def apply(context):
             if not _run_secilc("debug", plat_debug_cil, sysext_debug_cil):
                 return False
 
-    # 5. Persistent early-init boot logger
-    _install_boot_logger(sys_inner, logger)
+    # 5. Patched fstab bind-mount & persistent post-fs boot logger
+    _install_boot_logger(sys_inner, target_vendor, logger)
 
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True

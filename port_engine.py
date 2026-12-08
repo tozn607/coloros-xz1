@@ -615,13 +615,17 @@ class PortEngine:
                                 new_lines.append(erofs_line)
                                 inserted = True
                             new_lines.append(ln)
-                        fstab_local.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-                        subprocess.run(
-                            [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"add 0644 {fstab_rel} {fstab_local}"],
-                            cwd=str(tmp),
-                            check=True,
-                        )
-                        Logger.success("  [+] Patched system/etc/fstab.qcom in ramdisk.cpio (added EROFS /system mount)")
+                        txt = "\n".join(new_lines) + "\n"
+                    txt = re.sub(r",?fileencryption=[^, \t\r\n]+", "", txt)
+                    txt = re.sub(r",,+", ",", txt)
+                    txt = re.sub(r",([ \t])", r"\1", txt)
+                    fstab_local.write_text(txt, encoding="utf-8")
+                    subprocess.run(
+                        [str(MAGISKBOOT_BIN), "cpio", str(ramdisk_cpio), f"add 0644 {fstab_rel} {fstab_local}"],
+                        cwd=str(tmp),
+                        check=True,
+                    )
+                    Logger.success("  [+] Patched system/etc/fstab.qcom in ramdisk.cpio (EROFS /system + no fileencryption=ice)")
                 else:
                     Logger.warn("  [!] system/etc/fstab.qcom not found in ramdisk.cpio")
 
