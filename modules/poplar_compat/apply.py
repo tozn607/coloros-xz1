@@ -12,7 +12,10 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
+from engine.extractors import unpack_image
 from engine.fs_utils import copy_tree_merge, patch_file_content
 from engine.isa_check import audit_and_substitute
 
@@ -182,14 +185,24 @@ def apply(context):
         if not lp.exists() and not lp.is_symlink():
             os.symlink(target, lp)
 
-    # 3b. Port poplar's 4.19-compatible tethering APEX & /system/etc/bpf (fixes reboot,bpfloader-failed)
-    poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
-    if poplar_tethering.exists():
-        apex_dir = sys_inner / "apex"
-        for old_tether in apex_dir.glob("com.*tethering*"):
-            old_tether.unlink(missing_ok=True)
-        shutil.copy2(poplar_tethering, apex_dir / poplar_tethering.name)
-        logger.info("  [+] Ported poplar 4.19-compatible com.android.tethering.capex (fixes bpfloader)")
+    # 3b. Port poplar's 4.19-compatible tethering/uprobestats APEXes, bpfloader, & /system/etc/bpf
+    apex_dir = sys_inner / "apex"
+    for glob_pat, poplar_name in (
+        ("com.*tethering*", "com.android.tethering.capex"),
+        ("com.*uprobestats*", "com.android.uprobestats.capex"),
+    ):
+        poplar_apex = target_sys_inner / "apex" / poplar_name
+        if poplar_apex.exists():
+            for old_ap in apex_dir.glob(glob_pat):
+                old_ap.unlink(missing_ok=True)
+            shutil.copy2(poplar_apex, apex_dir / poplar_name)
+            logger.info(f"  [+] Ported poplar 4.19-compatible {poplar_name}")
+
+    poplar_bpfloader = target_sys_inner / "bin" / "bpfloader"
+    if poplar_bpfloader.exists():
+        shutil.copy2(poplar_bpfloader, sys_inner / "bin" / "bpfloader")
+        (sys_inner / "bin" / "bpfloader").chmod(0o755)
+        logger.info("  [+] Ported poplar 4.19-compatible /system/bin/bpfloader")
 
     poplar_bpf = target_sys_inner / "etc" / "bpf"
     if poplar_bpf.exists():
@@ -197,6 +210,35 @@ def apply(context):
         shutil.rmtree(dst_bpf, ignore_errors=True)
         copy_tree_merge(poplar_bpf, dst_bpf, overwrite=True)
         logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf (removed ColorOS 6.x BPF programs)")
+
+    # 3c. Expose APEX-provided native libs needed by class core services (surfaceflinger / bootanimation)
+    def _extract_apex_lib(apex_glob: str, lib_rel: str, dst_name: str):
+        cands = sorted(apex_dir.glob(apex_glob))
+        if not cands:
+            return
+        with tempfile.TemporaryDirectory(prefix="apex_lib_") as td:
+            td_p = Path(td)
+            with zipfile.ZipFile(cands[0]) as z:
+                if "original_apex" in z.namelist():
+                    orig = td_p / "orig.apex"
+                    orig.write_bytes(z.read("original_apex"))
+                    with zipfile.ZipFile(orig) as z2:
+                        payload_bytes = z2.read("apex_payload.img")
+                else:
+                    payload_bytes = z.read("apex_payload.img")
+            pay = td_p / "payload.img"
+            pay.write_bytes(payload_bytes)
+            out_d = td_p / "unpacked"
+            unpack_image(pay, out_d, bin_dir)
+            src_lib = out_d / lib_rel
+            if src_lib.exists():
+                dst_lib = sys_inner / "lib64" / dst_name
+                shutil.copy2(src_lib, dst_lib)
+                dst_lib.chmod(0o644)
+                logger.info(f"  [+] Exposed /system/lib64/{dst_name} from {cands[0].name}")
+
+    _extract_apex_lib("com.*os.statsd*", "lib64/libstatssocket.so", "libstatssocket.so")
+    _extract_apex_lib("com.*tethering*", "lib64/libcom.android.tethering.connectivity_native.so", "libcom.android.tethering.connectivity_native.so")
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
     for dp in (sys_inner / "lib64" / "libdolphin.so", sys_inner / "system_ext" / "lib64" / "libdolphin.so"):
