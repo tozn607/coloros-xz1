@@ -555,12 +555,30 @@ class PortEngine:
         else:
             shutil.move(str(raw_sys), str(out_sys))
 
-        # Copy poplar's LineageOS 24.0 vendor.img (converting to sparse if needed)
+        # Patch fileencryption=ice in-place inside poplar's vendor.img (exact same byte length)
         src_ven = self.target_part_dir / "vendor.img"
+        patched_ven = WORK_DIR / "vendor_patched.img"
+        shutil.copy2(src_ven, patched_ven)
+
+        old_bytes = b"noauto_da_alloc                                                       wait,check,latemount,fileencryption=ice,quota,reservedsize=128M"
+        new_bytes = b"noauto_da_alloc                                                                          wait,check,latemount,quota,reservedsize=128M"
+        assert len(old_bytes) == len(new_bytes), "In-place vendor fstab patch length mismatch!"
+        ven_data = patched_ven.read_bytes()
+        hits = ven_data.count(old_bytes)
+        if hits != 1:
+            Logger.error(f"Expected 1 occurrence of fileencryption=ice line in vendor.img, found {hits}")
+            sys.exit(1)
+        ven_data = ven_data.replace(old_bytes, new_bytes, 1)
+        assert b"fileencryption=ice" not in ven_data, "fileencryption=ice still present in vendor_patched.img!"
+        patched_ven.write_bytes(ven_data)
+        del ven_data
+        Logger.success("  [+] Patched vendor.img in-place (removed fileencryption=ice from /vendor/etc/fstab.qcom)")
+
         if sparse and IMG2SIMG_BIN.exists():
-            subprocess.run([str(IMG2SIMG_BIN), str(src_ven), str(out_ven)], check=True)
+            subprocess.run([str(IMG2SIMG_BIN), str(patched_ven), str(out_ven)], check=True)
+            patched_ven.unlink(missing_ok=True)
         else:
-            shutil.copy2(src_ven, out_ven)
+            shutil.move(str(patched_ven), str(out_ven))
 
         Logger.success(
             f"Prepared output/system.img ({out_sys.stat().st_size / (1024**2):.1f} MB) "

@@ -115,10 +115,7 @@ def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_bootlog.rc"
-    rc_content = """# ColorOS-XZ1 early-fs fstab bind-mount & persistent boot diagnostic logger
-on early-fs
-    mount none /system/etc/fstab.qcom /vendor/etc/fstab.qcom bind
-
+    rc_content = """# ColorOS-XZ1 persistent post-fs boot diagnostic logger
 on post-fs
     mkdir /cache/neva 0775 root system
     exec_background - root log -- /system/bin/sh -c "dmesg > /cache/neva/dmesg.txt; getprop > /cache/neva/props.txt; /system/bin/logcat -b all -v threadtime -f /cache/neva/boot.log"
@@ -130,7 +127,7 @@ on property:sys.boot_completed=1
     exec_background - root system -- /system/bin/sh -c "getprop > /cache/neva/props.txt"
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc (early-fs fstab bind + post-fs logger)")
+    logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc (post-fs logger)")
 
 
 def apply(context):
@@ -170,13 +167,15 @@ def apply(context):
         copied_32 = copy_tree_merge(target_sys_inner / "lib", sys_inner / "lib", overwrite=False)
         logger.info(f"  [+] Preserved {copied_32} 32-bit runtime libraries from poplar base")
 
-    # 3. Root symlinks (/bt_firmware, /firmware) & OPLUS fixes
+    # 3. Root mountpoints (/cache, /persist) & symlinks (/bt_firmware, /firmware) & OPLUS fixes
     for dir_name in ("persist", "bt_firmware", "firmware", "cache"):
         p = sar_root / dir_name
         if p.is_symlink():
             p.unlink()
         elif p.is_dir() and dir_name in ("bt_firmware", "firmware"):
             shutil.rmtree(p, ignore_errors=True)
+    for mnt_dir in ("cache", "persist"):
+        (sar_root / mnt_dir).mkdir(parents=True, exist_ok=True)
     for link_name, target in (("bt_firmware", "/vendor/bt_firmware"), ("firmware", "/vendor/firmware")):
         lp = sar_root / link_name
         if not lp.exists() and not lp.is_symlink():
