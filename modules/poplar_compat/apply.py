@@ -9,6 +9,7 @@ Sony Xperia XZ1 (poplar / msm8998) Compatibility Module (order=30)
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -194,30 +195,77 @@ def apply(context):
     patch_file_content(plat_fc, r"bpfloader_platform_exec", "bpfloader_exec")
 
     sysext_cil = sys_inner / "system_ext" / "etc" / "selinux" / "system_ext_sepolicy.cil"
+    sysext_debug_cil = sys_inner / "system_ext" / "etc" / "selinux" / "system_ext_sepolicy_debug.cil"
     _drop_lines_containing(sysext_cil, ["genfscon"])
+    _drop_lines_containing(sysext_debug_cil, ["genfscon"])
 
+    # Resolve split SELinux CIL type vs typeattribute conflicts against poplar's vendor_sepolicy.cil
     secilc = bin_dir / "secilc"
     plat_cil = sys_inner / "etc" / "selinux" / "plat_sepolicy.cil"
+    plat_debug_cil = sys_inner / "system_ext" / "etc" / "selinux" / "plat_sepolicy_debug.cil"
+    prod_cil = sys_inner / "product" / "etc" / "selinux" / "product_sepolicy.cil"
     vendor_cil = target_vendor / "etc" / "selinux" / "vendor_sepolicy.cil"
+    plat_pub_cil = target_vendor / "etc" / "selinux" / "plat_pub_versioned.cil"
+    vers_file = target_vendor / "etc" / "selinux" / "plat_sepolicy_vers.txt"
+    vers = vers_file.read_text(encoding="utf-8", errors="ignore").strip() if vers_file.exists() else "202604"
+
+    sys_map = sys_inner / "etc" / "selinux" / "mapping" / f"{vers}.cil"
+    se_map = sys_inner / "system_ext" / "etc" / "selinux" / "mapping" / f"{vers}.cil"
+    prod_map = sys_inner / "product" / "etc" / "selinux" / "mapping" / f"{vers}.cil"
+
+    if vendor_cil.exists():
+        vendor_types = set()
+        vendor_attrs = set()
+        for vc in (vendor_cil, plat_pub_cil):
+            if not vc.exists():
+                continue
+            for ln in vc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                mt = re.match(r"^\s*\(type\s+([^\s\)]+)\)", ln)
+                if mt:
+                    vendor_types.add(mt.group(1))
+                ma = re.match(r"^\s*\(typeattribute\s+([^\s\)]+)\)", ln)
+                if ma:
+                    vendor_attrs.add(ma.group(1))
+
+        sys_cils = [plat_cil, plat_debug_cil, sysext_cil, sysext_debug_cil, prod_cil]
+        conflicts = set()
+        for sc in sys_cils:
+            if not sc.exists():
+                continue
+            for ln in sc.read_text(encoding="utf-8", errors="ignore").splitlines():
+                mt = re.match(r"^\s*\(type\s+([^\s\)]+)\)", ln)
+                if mt and mt.group(1) in vendor_attrs:
+                    conflicts.add(mt.group(1))
+                ma = re.match(r"^\s*\(typeattribute\s+([^\s\)]+)\)", ln)
+                if ma and ma.group(1) in vendor_types:
+                    conflicts.add(ma.group(1))
+
+        if conflicts:
+            logger.info(f"  [*] Resolving {len(conflicts)} split SELinux CIL conflict(s): {', '.join(sorted(conflicts))}")
+            for target_cil in sys_cils + [sys_map, se_map, prod_map]:
+                _drop_lines_containing(target_cil, list(conflicts))
+
     if secilc.exists() and plat_cil.exists() and vendor_cil.exists():
-        cil_inputs = [str(plat_cil), str(vendor_cil)]
-        for opt in (
-            sys_inner / "system_ext" / "etc" / "selinux" / "system_ext_sepolicy.cil",
-            sys_inner / "product" / "etc" / "selinux" / "product_sepolicy.cil",
-        ):
-            if opt.exists():
-                cil_inputs.append(str(opt))
-        res = subprocess.run(
-            [str(secilc), "-M", "true", "-G", "-N", "-c", "30", "-o", "/dev/null", "-f", "/dev/null"] + cil_inputs,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        if res.returncode == 0:
-            logger.success("  [+] SELinux CIL diagnostic check passed!")
-        else:
-            first_err = (res.stderr or "").splitlines()[:5]
-            logger.warn(f"  [!] SELinux CIL diagnostic reported issues (booting permissive): {' | '.join(first_err)}")
+        def _run_secilc(label, plat_f, se_f):
+            inputs = [p for p in (plat_f, sys_map, se_f, se_map, prod_cil, prod_map, plat_pub_cil, vendor_cil) if p.exists()]
+            res = subprocess.run(
+                [str(secilc), "-m", "-M", "true", "-G", "-N", "-c", "30", "-o", "/dev/null", "-f", "/dev/null"] + [str(p) for p in inputs],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if res.returncode != 0:
+                err_lines = (res.stderr or res.stdout or "").splitlines()[:8]
+                logger.error(f"  [-] SELinux CIL ({label}) compilation FAILED:\n      " + "\n      ".join(err_lines))
+                return False
+            logger.success(f"  [+] SELinux CIL ({label}) compiled cleanly!")
+            return True
+
+        if not _run_secilc("release", plat_cil, sysext_cil):
+            return False
+        if plat_debug_cil.exists() and sysext_debug_cil.exists():
+            if not _run_secilc("debug", plat_debug_cil, sysext_debug_cil):
+                return False
 
     # 5. Persistent early-init boot logger
     _install_boot_logger(sys_inner, logger)
