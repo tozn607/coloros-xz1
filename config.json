@@ -153,6 +153,7 @@
       "app/BTtestmode*",
       "app/CrashBox*",
       "app/LogKit*",
+      "app/Olc*",
       "app/ModemTestBox*",
       "app/NetworkAssistSys*",
       "app/OplusEngineerCamera*",

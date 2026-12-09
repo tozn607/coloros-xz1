@@ -11,6 +11,7 @@ Sony Xperia XZ1 (poplar / msm8998) Compatibility Module (order=30)
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -84,6 +85,79 @@ def _patch_oplus_bindermonitor(sys_inner: Path, logger):
     if old in data:
         so_path.write_bytes(data.replace(old, new))
         logger.info("  [+] Applied OPLUS liboplusbindermonitor.so hexpatch")
+
+
+def _patch_libdmabufheap(sys_inner: Path, logger):
+    """No-op BufferAllocator::DmabufSetName so it returns 0 without calling DMA_BUF_SET_NAME_B."""
+    sym_name = "_ZN15BufferAllocator13DmabufSetNameEjRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE"
+    for rel_path in ("lib64/libdmabufheap.so", "lib/libdmabufheap.so"):
+        so_path = sys_inner / rel_path
+        if not so_path.exists():
+            continue
+        data = bytearray(so_path.read_bytes())
+        if len(data) < 64 or data[:4] != b"\x7fELF":
+            logger.warn(f"  [!] Skipping non-ELF {rel_path}")
+            continue
+
+        ei_class = data[4]
+        patched = False
+        if ei_class == 2:
+            e_phoff, e_shoff = struct.unpack_from("<QQ", data, 32)
+            e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from("<HHHH", data, 54)
+            phdrs = [struct.unpack_from("<IIQQQQQQ", data, e_phoff + i * e_phentsize) for i in range(e_phnum)]
+            shdrs = [struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+            for sh in shdrs:
+                if sh[1] != 11:  # SHT_DYNSYM
+                    continue
+                strtab = shdrs[sh[6]]
+                strs = data[strtab[4]:strtab[4] + strtab[5]]
+                for off in range(sh[4], sh[4] + sh[5], sh[9]):
+                    st_name, _, _, _, st_val, _ = struct.unpack_from("<IBBHQQ", data, off)
+                    end = strs.find(b"\x00", st_name)
+                    name = strs[st_name:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                    if name == sym_name:
+                        for p_type, _, p_off, p_vaddr, _, p_filesz, _, _ in phdrs:
+                            if p_type == 1 and p_vaddr <= st_val < p_vaddr + p_filesz:
+                                foff = p_off + (st_val - p_vaddr)
+                                data[foff:foff + 8] = bytes.fromhex("00008052c0035fd6")  # mov w0, #0; ret
+                                patched = True
+                                break
+                        break
+                if patched:
+                    break
+        elif ei_class == 1:
+            e_phoff, e_shoff = struct.unpack_from("<II", data, 28)
+            e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from("<HHHH", data, 42)
+            phdrs = [struct.unpack_from("<IIIIIIII", data, e_phoff + i * e_phentsize) for i in range(e_phnum)]
+            shdrs = [struct.unpack_from("<IIIIIIIIII", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+            for sh in shdrs:
+                if sh[1] != 11:  # SHT_DYNSYM
+                    continue
+                strtab = shdrs[sh[6]]
+                strs = data[strtab[4]:strtab[4] + strtab[5]]
+                for off in range(sh[4], sh[4] + sh[5], sh[9]):
+                    st_name, st_val, _, _, _, _ = struct.unpack_from("<IIIBBH", data, off)
+                    end = strs.find(b"\x00", st_name)
+                    name = strs[st_name:end].decode("utf-8", errors="ignore") if end != -1 else ""
+                    if name == sym_name:
+                        is_thumb = bool(st_val & 1)
+                        va = st_val & ~1
+                        for p_type, p_off, p_vaddr, _, p_filesz, _, _, _ in phdrs:
+                            if p_type == 1 and p_vaddr <= va < p_vaddr + p_filesz:
+                                foff = p_off + (va - p_vaddr)
+                                stub = bytes.fromhex("00207047" if is_thumb else "0000a0e31eff2fe1")
+                                data[foff:foff + len(stub)] = stub
+                                patched = True
+                                break
+                        break
+                if patched:
+                    break
+
+        if patched:
+            so_path.write_bytes(data)
+            logger.info(f"  [+] Patched BufferAllocator::DmabufSetName -> return 0 in {rel_path}")
+        else:
+            logger.warn(f"  [!] Could not find DmabufSetName symbol in {rel_path}")
 
 
 def _patch_fstab_text(txt: str) -> str:
@@ -367,6 +441,7 @@ def apply(context):
             dp.unlink()
 
     _patch_oplus_bindermonitor(sys_inner, logger)
+    _patch_libdmabufheap(sys_inner, logger)
 
     # Virtual audio policy XML from donor odm (if referenced by my_product)
     odm_dir = fs_dir / "odm" / "odm" if (fs_dir / "odm" / "odm").is_dir() else fs_dir / "odm"
