@@ -12,7 +12,10 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
+from engine.extractors import unpack_image
 from engine.fs_utils import copy_tree_merge, patch_file_content
 from engine.isa_check import audit_and_substitute
 
@@ -228,18 +231,79 @@ def apply(context):
         if not lp.exists() and not lp.is_symlink():
             os.symlink(target, lp)
 
-    # 3b. Port poplar's 4.19-compatible tethering/uprobestats APEXes, bpfloader, & /system/etc/bpf
+    # 3b. Port poplar's 4.19-compatible uprobestats APEX, netbpfload + mainline BPF, bpfloader, & /system/etc/bpf
+    # Keep ColorOS's com.google.android.tethering_compressed.apex so service-connectivity.jar matches framework.jar.
     apex_dir = sys_inner / "apex"
-    for glob_pat, poplar_name in (
-        ("com.*tethering*", "com.android.tethering.capex"),
-        ("com.*uprobestats*", "com.android.uprobestats.capex"),
-    ):
-        poplar_apex = target_sys_inner / "apex" / poplar_name
-        if poplar_apex.exists():
-            for old_ap in apex_dir.glob(glob_pat):
-                old_ap.unlink(missing_ok=True)
-            shutil.copy2(poplar_apex, apex_dir / poplar_name)
-            logger.info(f"  [+] Ported poplar 4.19-compatible {poplar_name}")
+    poplar_uprobestats = target_sys_inner / "apex" / "com.android.uprobestats.capex"
+    if poplar_uprobestats.exists():
+        for old_ap in apex_dir.glob("com.*uprobestats*"):
+            old_ap.unlink(missing_ok=True)
+        shutil.copy2(poplar_uprobestats, apex_dir / "com.android.uprobestats.capex")
+        logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.capex")
+
+    poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
+    if poplar_tethering.exists():
+        with tempfile.TemporaryDirectory(prefix="poplar_teth_") as td:
+            td_p = Path(td)
+            with zipfile.ZipFile(poplar_tethering) as z:
+                if "original_apex" in z.namelist():
+                    orig = td_p / "orig.apex"
+                    orig.write_bytes(z.read("original_apex"))
+                    with zipfile.ZipFile(orig) as z2:
+                        payload_bytes = z2.read("apex_payload.img")
+                else:
+                    payload_bytes = z.read("apex_payload.img")
+            pay = td_p / "payload.img"
+            pay.write_bytes(payload_bytes)
+            unpacked = td_p / "unpacked"
+            unpack_image(pay, unpacked, bin_dir)
+
+            src_nbpf = unpacked / "bin" / "netbpfload"
+            if src_nbpf.exists():
+                dst_nbpf = sys_inner / "bin" / "netbpfload"
+                shutil.copy2(src_nbpf, dst_nbpf)
+                dst_nbpf.chmod(0o755)
+                logger.info("  [+] Ported poplar 4.19-compatible /system/bin/netbpfload")
+
+            src_bpf_mainline = unpacked / "etc" / "bpf" / "mainline"
+            if src_bpf_mainline.exists():
+                dst_bpf_teth = sys_inner / "etc" / "bpf_tethering"
+                shutil.rmtree(dst_bpf_teth, ignore_errors=True)
+                copy_tree_merge(src_bpf_mainline, dst_bpf_teth, overwrite=True)
+                for obj in dst_bpf_teth.glob("*.o"):
+                    obj.chmod(0o644)
+                logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf_tethering/*.o")
+
+        nbpf_rc = sys_inner / "etc" / "init" / "netbpfload.rc"
+        if nbpf_rc.exists():
+            rc_txt = nbpf_rc.read_text(encoding="utf-8", errors="ignore")
+            if "netbpfload_poplar" not in rc_txt:
+                if "    exec_start bpfloader" not in rc_txt:
+                    logger.error("  [-] Expected '    exec_start bpfloader' in netbpfload.rc")
+                    return False
+                rc_txt = rc_txt.replace(
+                    "    exec_start bpfloader",
+                    "    mount none /system/etc/bpf_tethering /apex/com.android.tethering/etc/bpf/mainline bind\n"
+                    "    exec_start netbpfload_poplar",
+                    1,
+                )
+                if not rc_txt.endswith("\n"):
+                    rc_txt += "\n"
+                rc_txt += (
+                    "\nservice netbpfload_poplar /system/bin/netbpfload\n"
+                    "    disabled\n"
+                    "    capabilities CHOWN SYS_ADMIN NET_ADMIN SYSLOG\n"
+                    "    group root graphics network_stack net_admin net_bw_acct net_bw_stats net_raw system\n"
+                    "    user root\n"
+                    "    seclabel u:r:bpfloader:s0\n"
+                    "    file /dev/kmsg w\n"
+                    "    rlimit memlock 1073741824 1073741824\n"
+                    "    oneshot\n"
+                    "    updatable\n"
+                    "    reboot_on_failure reboot,bpfloader-failed\n"
+                )
+                nbpf_rc.write_text(rc_txt, encoding="utf-8")
+                logger.info("  [+] Patched /system/etc/init/netbpfload.rc to bind-mount /system/etc/bpf_tethering and run netbpfload_poplar")
 
     poplar_bpfloader = target_sys_inner / "bin" / "bpfloader"
     if poplar_bpfloader.exists():
