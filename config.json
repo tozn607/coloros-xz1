@@ -14,8 +14,8 @@
   },
   "donor_device": {
     "name": "OPPO Reno16",
-    "model": "CPH2865",
-    "codename": "OP6307L1",
+    "model": "PMM110",
+    "codename": "OP61F3L1",
     "os_version": "ColorOS 17",
     "partitions": [
       "system",
