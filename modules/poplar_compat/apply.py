@@ -12,10 +12,7 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
-import zipfile
 from pathlib import Path
-from engine.extractors import unpack_image
 from engine.fs_utils import copy_tree_merge, patch_file_content
 from engine.isa_check import audit_and_substitute
 
@@ -106,6 +103,52 @@ def _patch_fstab_text(txt: str) -> str:
     txt = re.sub(r",,+", ",", txt)
     txt = re.sub(r",([ \t])", r"\1", txt)
     return txt
+
+
+def _mark_service_updatable(rc_path: Path, service_names: set[str], logger):
+    """Add `updatable` to targeted init services so init defers them until APEXes are ready."""
+    if not rc_path.exists():
+        return
+    raw = rc_path.read_text(encoding="utf-8", errors="ignore")
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.splitlines(keepends=True)
+
+    out_lines = []
+    added = []
+    current_svc = None
+    has_updatable = False
+    last_indented_idx = None
+
+    def _flush_service():
+        nonlocal current_svc, has_updatable, last_indented_idx
+        if current_svc and not has_updatable and last_indented_idx is not None:
+            out_lines.insert(last_indented_idx + 1, "    updatable\n")
+            added.append(current_svc)
+        current_svc = None
+        has_updatable = False
+        last_indented_idx = None
+
+    for line in lines:
+        stripped = line.strip()
+        is_top_level = bool(line) and not line[0].isspace() and not stripped.startswith("#")
+        if is_top_level:
+            _flush_service()
+            m = re.match(r"^service\s+(\S+)\s+", line)
+            if m and m.group(1) in service_names:
+                current_svc = m.group(1)
+        elif current_svc:
+            if re.match(r"^\s+updatable\b", line):
+                has_updatable = True
+            if stripped and not stripped.startswith("#") and line[0].isspace():
+                last_indented_idx = len(out_lines)
+        out_lines.append(line)
+
+    _flush_service()
+    new_text = "".join(out_lines)
+    if new_text != raw:
+        rc_path.write_text(new_text, encoding="utf-8")
+        if added:
+            logger.info(f"  [+] Marked {', '.join(added)} as updatable in {rc_path.name}")
 
 
 def _install_boot_logger(sys_inner: Path, target_vendor: Path, logger):
@@ -211,35 +254,19 @@ def apply(context):
         copy_tree_merge(poplar_bpf, dst_bpf, overwrite=True)
         logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf (removed ColorOS 6.x BPF programs)")
 
-    # 3c. Expose APEX-provided native libs needed by class core services (surfaceflinger / bootanimation)
-    def _extract_apex_lib(apex_glob: str, lib_rel: str, dst_name: str):
-        cands = sorted(apex_dir.glob(apex_glob))
-        if not cands:
-            return
-        with tempfile.TemporaryDirectory(prefix="apex_lib_") as td:
-            td_p = Path(td)
-            with zipfile.ZipFile(cands[0]) as z:
-                if "original_apex" in z.namelist():
-                    orig = td_p / "orig.apex"
-                    orig.write_bytes(z.read("original_apex"))
-                    with zipfile.ZipFile(orig) as z2:
-                        payload_bytes = z2.read("apex_payload.img")
-                else:
-                    payload_bytes = z.read("apex_payload.img")
-            pay = td_p / "payload.img"
-            pay.write_bytes(payload_bytes)
-            out_d = td_p / "unpacked"
-            unpack_image(pay, out_d, bin_dir)
-            src_lib = out_d / lib_rel
-            if src_lib.exists():
-                dst_lib = sys_inner / "lib64" / dst_name
-                shutil.copy2(src_lib, dst_lib)
-                dst_lib.chmod(0o644)
-                logger.info(f"  [+] Exposed /system/lib64/{dst_name} from {cands[0].name}")
+    # 3c. Avoid duplicating APEX-provided libs in /system/lib64 (duplicate libstatssocket.so
+    # breaks Zygote's AStatsSocket_close() and leaves an unbound AF_UNIX fd open at fork).
+    # Instead, mark early-started graphics services as `updatable` so init defers them
+    # until perform_apex_config activates the default linker namespace.
+    for dup_lib in (
+        "libstatssocket.so",
+        "libstatspull.so",
+        "libcom.android.tethering.connectivity_native.so",
+    ):
+        (sys_inner / "lib64" / dup_lib).unlink(missing_ok=True)
 
-    _extract_apex_lib("com.*os.statsd*", "lib64/libstatssocket.so", "libstatssocket.so")
-    _extract_apex_lib("com.*os.statsd*", "lib64/libstatspull.so", "libstatspull.so")
-    _extract_apex_lib("com.*tethering*", "lib64/libcom.android.tethering.connectivity_native.so", "libcom.android.tethering.connectivity_native.so")
+    _mark_service_updatable(sys_inner / "etc" / "init" / "surfaceflinger.rc", {"surfaceflinger"}, logger)
+    _mark_service_updatable(sys_inner / "etc" / "init" / "bootanim.rc", {"bootanim", "rbootanim"}, logger)
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
     for dp in (sys_inner / "lib64" / "libdolphin.so", sys_inner / "system_ext" / "lib64" / "libdolphin.so"):
