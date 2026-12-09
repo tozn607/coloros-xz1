@@ -99,6 +99,22 @@ def apply(context):
         "ro.zygote",
         "ro.build.ab_update",
         "ro.frp.pst",
+        "ro.sf.lcd_density",
+        "ro.oplus.density.fhd_default",
+        "ro.oplus.density.qhd_default",
+        "ro.density.screenzoom.fdh",
+        "ro.density.screenzoom.qdh",
+        "ro.oplus.resolution.low",
+        "ro.oplus.resolution.high",
+        "ro.oplus.display.screenhole.positon",
+        "ro.oplus.display.screen.heteromorphism",
+        "ro.display.underscreen.lightsensor.support",
+        "ro.display.underscreen.lightsensor.screenshot.period",
+        "ro.lcd.display.screen.underlightsensor.region",
+        "ro.oplus.lcd.display.screen.underlightsensor.region",
+        "persist.oplus.display.vrr",
+        "persist.oplus.display.vrr.high.load.refresh.rate",
+        "persist.oplus.display.ogfr.exclusive",
     }
 
     for part in my_parts:

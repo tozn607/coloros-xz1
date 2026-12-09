@@ -199,6 +199,36 @@ def _disable_boot_monitor(sys_inner: Path, logger):
         logger.info("  [+] Disabled boot_monitor_service in init.boot_monitor_service.rc")
 
 
+def _strip_oplus_features(sar_root: Path, logger):
+    """Remove donor Reno16 hardware/display features incompatible with XZ1 (poplar)."""
+    rules = [
+        (
+            sar_root / "my_product" / "etc" / "permissions" / "oplus.product.display_features.xml",
+            [
+                "oplus.software.display.aod_support",
+                "oplus.software.display.aod_prevent_burn_support",
+                "oplus.software.display.screen_heteromorphism",
+                "oplus.software.display.dynamic_fps_switch",
+                "oplus.software.display.refreshrate_default_smart",
+                "oplus.software.fingeprint_optical_enabled",
+            ],
+        ),
+        (
+            sar_root / "my_product" / "etc" / "extension" / "com.oplus.app-features.xml",
+            [
+                "com.oplus.systemui.panoramic_aod.enable",
+            ],
+        ),
+    ]
+    for xml_path, needles in rules:
+        if xml_path.exists():
+            before = xml_path.read_text(encoding="utf-8", errors="ignore")
+            _drop_lines_containing(xml_path, needles)
+            after = xml_path.read_text(encoding="utf-8", errors="ignore")
+            if after != before:
+                logger.info(f"  [+] Stripped incompatible OPLUS features from {xml_path.relative_to(sar_root)}")
+
+
 def _patch_fstab_text(txt: str) -> str:
     erofs_line = (
         "/dev/block/by-name/system                                    "
@@ -482,6 +512,7 @@ def apply(context):
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _disable_boot_monitor(sys_inner, logger)
+    _strip_oplus_features(sar_root, logger)
 
     # Virtual audio policy XML from donor odm (if referenced by my_product)
     odm_dir = fs_dir / "odm" / "odm" if (fs_dir / "odm" / "odm").is_dir() else fs_dir / "odm"
