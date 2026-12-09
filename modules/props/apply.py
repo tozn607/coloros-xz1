@@ -78,6 +78,7 @@ def apply(context):
     if not (sys_inner / "bin" / "app_process32").exists():
         tweak_pairs.extend([
             ("ro.zygote", "zygote64"),
+            ("ro.mediaserver.64b.enable", "true"),
             ("dalvik.vm.dex2oat64.enabled", "true"),
             ("ro.product.cpu.abilist", "arm64-v8a"),
             ("ro.product.cpu.abilist64", "arm64-v8a"),
