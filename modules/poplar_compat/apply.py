@@ -814,6 +814,47 @@ def apply(context):
     ):
         _drop_lines_containing(ctx_file, selinux_clean)
 
+    # Deduplicate system-side property_contexts against vendor_property_contexts
+    # (duplicate property prefixes across partitions are fatal in init's BuildPropertyInfo).
+    vendor_prop_ctx = target_vendor / "etc" / "selinux" / "vendor_property_contexts"
+    if vendor_prop_ctx.exists():
+        vendor_prop_keys = set()
+        for ln in vendor_prop_ctx.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            parts = s.split()
+            if len(parts) >= 2:
+                is_exact = len(parts) >= 3 and parts[2] == "exact"
+                vendor_prop_keys.add((parts[0], is_exact))
+
+        for prop_ctx in (
+            sys_inner / "etc" / "selinux" / "plat_property_contexts",
+            sys_inner / "system_ext" / "etc" / "selinux" / "system_ext_property_contexts",
+            sys_inner / "product" / "etc" / "selinux" / "product_property_contexts",
+        ):
+            if not prop_ctx.exists():
+                continue
+            lines = prop_ctx.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+            kept = []
+            removed_keys = []
+            for ln in lines:
+                s = ln.strip()
+                if s and not s.startswith("#"):
+                    parts = s.split()
+                    if len(parts) >= 2:
+                        is_exact = len(parts) >= 3 and parts[2] == "exact"
+                        if (parts[0], is_exact) in vendor_prop_keys:
+                            removed_keys.append(parts[0])
+                            continue
+                kept.append(ln)
+            if removed_keys:
+                prop_ctx.write_text("".join(kept), encoding="utf-8")
+                logger.info(
+                    f"  [+] Removed {len(removed_keys)} vendor-conflicting property_contexts entry(ies) "
+                    f"from {prop_ctx.name}: {', '.join(removed_keys)}"
+                )
+
     plat_fc = sys_inner / "etc" / "selinux" / "plat_file_contexts"
     patch_file_content(plat_fc, r"u:object_r:logcat_exec:s0", "u:object_r:logd_exec:s0")
     patch_file_content(plat_fc, r"bpfloader_platform_exec", "bpfloader_exec")
