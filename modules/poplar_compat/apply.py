@@ -655,8 +655,15 @@ def apply(context):
     if poplar_uprobestats.exists():
         for old_ap in apex_dir.glob("com.*uprobestats*"):
             old_ap.unlink(missing_ok=True)
-        shutil.copy2(poplar_uprobestats, apex_dir / "com.android.uprobestats.capex")
-        logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.capex")
+        with zipfile.ZipFile(poplar_uprobestats, "r") as z:
+            if "original_apex" in z.namelist():
+                dst_ap = apex_dir / "com.android.uprobestats.apex"
+                dst_ap.write_bytes(z.read("original_apex"))
+                dst_ap.chmod(0o644)
+                logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.apex (uncompressed)")
+            else:
+                shutil.copy2(poplar_uprobestats, apex_dir / "com.android.uprobestats.capex")
+                logger.info("  [+] Ported poplar 4.19-compatible com.android.uprobestats.capex")
 
     poplar_tethering = target_sys_inner / "apex" / "com.android.tethering.capex"
     if poplar_tethering.exists():
@@ -757,6 +764,7 @@ def apply(context):
         (sys_inner / "lib64" / dup_lib).unlink(missing_ok=True)
 
     _mark_service_updatable(sys_inner / "etc" / "init" / "surfaceflinger.rc", {"surfaceflinger"}, logger)
+    _mark_service_updatable(sys_inner / "system_ext" / "etc" / "init" / "init.hbt.rc", {"surfaceflinger"}, logger)
     _mark_service_updatable(sys_inner / "etc" / "init" / "bootanim.rc", {"bootanim", "rbootanim"}, logger)
 
     # Remove libdolphin.so if present (can crash SurfaceFlinger on ports)
