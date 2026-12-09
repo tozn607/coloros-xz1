@@ -323,6 +323,26 @@ service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/l
     logger.info("  [+] Installed /system/etc/init/neva_bootlog.rc -> /data/neva/boot.log")
 
 
+def _install_poplar_boot_compat(sys_inner: Path, logger):
+    """Ensure setup-complete flags are set when OplusBootReg is debloated."""
+    init_dir = sys_inner / "etc" / "init"
+    init_dir.mkdir(parents=True, exist_ok=True)
+    rc_path = init_dir / "neva_poplar_compat.rc"
+    rc_content = """# ColorOS-XZ1 post-boot compatibility helper
+on property:sys.boot_completed=1
+    start neva_poplar_compat
+
+service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings get global device_provisioned)\\\" != \\\"1\\\" ]; then /system/bin/settings put global device_provisioned 1; fi; if [ \\\"$(/system/bin/settings get secure user_setup_complete)\\\" != \\\"1\\\" ]; then /system/bin/settings put secure user_setup_complete 1; fi; if [ \\\"$(/system/bin/settings get secure display_density_forced)\\\" = \\\"408\\\" ]; then /system/bin/settings delete secure display_density_forced; fi"
+    user system
+    group system
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+"""
+    rc_path.write_text(rc_content, encoding="utf-8")
+    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (setup-complete + density guard)")
+
+
 def apply(context):
     fs_dir = Path(context["fs_dir"])
     target_fs_dir = Path(context["target_fs_dir"])
@@ -628,6 +648,7 @@ def apply(context):
 
     # 5. Patched fstab bind-mount & persistent post-fs boot logger
     _install_boot_logger(sys_inner, target_vendor, logger)
+    _install_poplar_boot_compat(sys_inner, logger)
 
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True
