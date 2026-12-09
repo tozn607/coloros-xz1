@@ -8,6 +8,7 @@ Sony Xperia XZ1 (poplar / msm8998) Compatibility Module (order=30)
 5. Persistent early-init boot logger (/cache/neva/boot.log)
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ import struct
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from engine.extractors import unpack_image
 from engine.fs_utils import copy_tree_merge, patch_file_content
@@ -73,6 +75,140 @@ def _drop_lines_containing(path: Path, needles):
     if len(filtered) != len(lines):
         with open(path, "w", encoding="utf-8") as f:
             f.writelines(filtered)
+
+
+def _read_uleb128(buf: bytes, pos: int):
+    val = 0
+    shift = 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return val, pos
+        shift += 7
+
+
+def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], logger) -> tuple[bytes, list[tuple[str, str]]]:
+    """
+    Patch Dalvik bytecode of specific (class_descriptor, method_name) entries in a DEX buffer.
+    Sets outs_size=0, tries_size=0, pads remaining insns with NOPs, and updates DEX SHA-1 + Adler32.
+    """
+    if len(dex_bytes) < 112 or dex_bytes[:4] != b"dex\n":
+        return dex_bytes, []
+
+    data = bytearray(dex_bytes)
+    (
+        string_ids_size, string_ids_off,
+        type_ids_size, type_ids_off,
+        _proto_ids_size, _proto_ids_off,
+        _field_ids_size, _field_ids_off,
+        method_ids_size, method_ids_off,
+        class_defs_size, class_defs_off,
+    ) = struct.unpack_from("<IIIIIIIIIIII", data, 56)
+
+    def get_string(idx: int) -> str:
+        if idx >= string_ids_size:
+            return ""
+        str_off = struct.unpack_from("<I", data, string_ids_off + idx * 4)[0]
+        _, p = _read_uleb128(data, str_off)
+        end = data.find(b"\x00", p)
+        return data[p:end].decode("utf-8", errors="ignore") if end != -1 else ""
+
+    def get_type(idx: int) -> str:
+        if idx >= type_ids_size:
+            return ""
+        s_idx = struct.unpack_from("<I", data, type_ids_off + idx * 4)[0]
+        return get_string(s_idx)
+
+    target_classes = {cls for (cls, _) in patches}
+    applied = []
+
+    for i in range(class_defs_size):
+        c_off = class_defs_off + i * 32
+        class_idx, _acc, _sup, _ifaces, _src, _ann, class_data_off, _sval = struct.unpack_from("<IIIIIIII", data, c_off)
+        if class_data_off == 0:
+            continue
+        cls_desc = get_type(class_idx)
+        if cls_desc not in target_classes:
+            continue
+
+        pos = class_data_off
+        static_fields_sz, pos = _read_uleb128(data, pos)
+        instance_fields_sz, pos = _read_uleb128(data, pos)
+        direct_methods_sz, pos = _read_uleb128(data, pos)
+        virtual_methods_sz, pos = _read_uleb128(data, pos)
+
+        for _ in range(static_fields_sz + instance_fields_sz):
+            _, pos = _read_uleb128(data, pos)
+            _, pos = _read_uleb128(data, pos)
+
+        for count in (direct_methods_sz, virtual_methods_sz):
+            m_idx = 0
+            for _ in range(count):
+                delta, pos = _read_uleb128(data, pos)
+                _, pos = _read_uleb128(data, pos)
+                code_off, pos = _read_uleb128(data, pos)
+                m_idx += delta
+                if code_off == 0 or m_idx >= method_ids_size:
+                    continue
+                _c_idx, _p_idx, name_idx = struct.unpack_from("<HHI", data, method_ids_off + m_idx * 8)
+                m_name = get_string(name_idx)
+                key = (cls_desc, m_name)
+                if key in patches:
+                    insns = patches[key]
+                    regs_sz, _ins, _outs, _tries, _dbg, insns_size = struct.unpack_from("<HHHHII", data, code_off)
+                    if insns_size * 2 >= len(insns) and (regs_sz >= 1 or insns == b"\x0e\x00"):
+                        ins_start = code_off + 16
+                        padded = insns + b"\x00" * (insns_size * 2 - len(insns))
+                        if data[ins_start:ins_start + len(padded)] != padded or _tries != 0:
+                            struct.pack_into("<HH", data, code_off + 4, 0, 0)
+                            data[ins_start:ins_start + len(padded)] = padded
+                        applied.append(key)
+
+    if applied:
+        sig = hashlib.sha1(data[32:]).digest()
+        data[12:32] = sig
+        cksum = zlib.adler32(data[12:]) & 0xFFFFFFFF
+        struct.pack_into("<I", data, 8, cksum)
+        return bytes(data), applied
+    return dex_bytes, []
+
+
+def _patch_oplus_services_jar(sys_inner: Path, logger):
+    """Patch OPLUS framework hooks in /system/framework/oplus-services.jar."""
+    jar_path = sys_inner / "framework" / "oplus-services.jar"
+    if not jar_path.exists():
+        return
+
+    # Dalvik opcodes:
+    #   0e 00       = return-void
+    #   12 00 0f 00 = const/4 v0, 0; return v0
+    patches = {
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "connectIChargerService"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "getPsyBatteryNotify"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
+    }
+
+    total_applied = []
+    tmp_jar = jar_path.with_suffix(".jar.tmp")
+    with zipfile.ZipFile(jar_path, "r") as zin, zipfile.ZipFile(tmp_jar, "w") as zout:
+        for info in zin.infolist():
+            raw = zin.read(info.filename)
+            if info.filename.startswith("classes") and info.filename.endswith(".dex"):
+                new_dex, applied = _patch_dex_methods(raw, patches, logger)
+                raw = new_dex
+                total_applied.extend(applied)
+            zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            zi.compress_type = info.compress_type
+            zi.external_attr = info.external_attr
+            zout.writestr(zi, raw)
+
+    shutil.move(str(tmp_jar), str(jar_path))
+    jar_path.with_name(jar_path.name + ".fsv_meta").unlink(missing_ok=True)
+    if total_applied:
+        names = ", ".join(f"{c.split('/')[-1][:-1]}.{m}" for c, m in total_applied)
+        logger.info(f"  [+] Patched {len(total_applied)} method(s) in oplus-services.jar: {names}")
 
 
 def _patch_oplus_bindermonitor(sys_inner: Path, logger):
@@ -599,6 +735,7 @@ def apply(context):
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
+    _patch_oplus_services_jar(sys_inner, logger)
     _disable_boot_monitor(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
 
