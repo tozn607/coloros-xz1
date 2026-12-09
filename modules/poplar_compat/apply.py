@@ -274,6 +274,15 @@ def apply(context):
                     obj.chmod(0o644)
                 logger.info("  [+] Ported poplar 4.19-compatible /system/etc/bpf_tethering/*.o")
 
+            src_netd_upd = unpacked / "lib64" / "libnetd_updatable.so"
+            if src_netd_upd.exists():
+                dst_netd_dir = sys_inner / "lib64" / "poplar_tethering"
+                dst_netd_dir.mkdir(parents=True, exist_ok=True)
+                dst_netd_upd = dst_netd_dir / "libnetd_updatable.so"
+                shutil.copy2(src_netd_upd, dst_netd_upd)
+                dst_netd_upd.chmod(0o644)
+                logger.info("  [+] Ported poplar 4.19-compatible /system/lib64/poplar_tethering/libnetd_updatable.so")
+
         nbpf_rc = sys_inner / "etc" / "init" / "netbpfload.rc"
         if nbpf_rc.exists():
             rc_txt = nbpf_rc.read_text(encoding="utf-8", errors="ignore")
@@ -284,6 +293,7 @@ def apply(context):
                 rc_txt = rc_txt.replace(
                     "    exec_start bpfloader",
                     "    mount none /system/etc/bpf_tethering /apex/com.android.tethering/etc/bpf/mainline bind\n"
+                    "    mount none /system/lib64/poplar_tethering/libnetd_updatable.so /apex/com.android.tethering/lib64/libnetd_updatable.so bind\n"
                     "    exec_start netbpfload_poplar",
                     1,
                 )
