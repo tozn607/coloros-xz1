@@ -92,7 +92,7 @@ def _read_uleb128(buf: bytes, pos: int):
 def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], logger) -> tuple[bytes, list[tuple[str, str]]]:
     """
     Patch Dalvik bytecode of specific (class_descriptor, method_name) entries in a DEX buffer.
-    Sets outs_size=0, tries_size=0, pads remaining insns with NOPs, and updates DEX SHA-1 + Adler32.
+    Preserves outs_size/tries_size, pads remaining insns with NOPs, and updates DEX SHA-1 + Adler32.
     """
     if len(dex_bytes) < 112 or dex_bytes[:4] != b"dex\n":
         return dex_bytes, []
@@ -161,8 +161,7 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
                     if insns_size * 2 >= len(insns) and (regs_sz >= 1 or insns == b"\x0e\x00"):
                         ins_start = code_off + 16
                         padded = insns + b"\x00" * (insns_size * 2 - len(insns))
-                        if data[ins_start:ins_start + len(padded)] != padded or _tries != 0:
-                            struct.pack_into("<HH", data, code_off + 4, 0, 0)
+                        if data[ins_start:ins_start + len(padded)] != padded:
                             data[ins_start:ins_start + len(padded)] = padded
                         applied.append(key)
 
@@ -204,7 +203,25 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
             zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
             zi.compress_type = info.compress_type
             zi.external_attr = info.external_attr
+            if info.compress_type == zipfile.ZIP_STORED:
+                cur_off = zout.fp.tell()
+                header_len = 30 + len(info.filename.encode("utf-8"))
+                pad = (4 - ((cur_off + header_len) % 4)) % 4
+                zi.extra = b"\x00" * pad
+            else:
+                zi.extra = b""
             zout.writestr(zi, raw)
+
+    # Verify 4-byte alignment of all ZIP_STORED entries
+    with open(tmp_jar, "rb") as f:
+        with zipfile.ZipFile(f, "r") as zchk:
+            for info in zchk.infolist():
+                if info.compress_type == zipfile.ZIP_STORED:
+                    f.seek(info.header_offset + 26)
+                    fn_len, ex_len = struct.unpack("<HH", f.read(4))
+                    data_off = info.header_offset + 30 + fn_len + ex_len
+                    if data_off % 4 != 0:
+                        raise RuntimeError(f"Unaligned ZIP_STORED entry {info.filename} at {data_off}")
 
     shutil.move(str(tmp_jar), str(jar_path))
     jar_path.with_name(jar_path.name + ".fsv_meta").unlink(missing_ok=True)
