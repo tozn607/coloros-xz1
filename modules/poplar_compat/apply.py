@@ -188,6 +188,8 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/OplusBatteryServiceFeature;", "connectIChargerService"): bytes.fromhex("0e00"),
         ("Lcom/android/server/OplusBatteryServiceFeature;", "getPsyBatteryNotify"): bytes.fromhex("12000f00"),
         ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
     }
 
     total_applied = []
@@ -318,9 +320,8 @@ def _patch_oplus_performance_hal(sys_inner: Path, logger):
         _patch_elf_symbol_ret0(sys_inner / rel_path, sym_name, logger, "OplusPerformanceController::initHal")
 
 
-def _disable_boot_monitor(sys_inner: Path, logger):
-    """Disable OPLUS boot_monitor_service so first-boot dexopt does not trip a timeout reboot."""
-    rc_path = sys_inner / "system_ext" / "etc" / "init" / "init.boot_monitor_service.rc"
+def _disable_init_services(rc_path: Path, service_names: set[str], logger):
+    """Disable targeted init services (comment `start` triggers and add `disabled`)."""
     if not rc_path.exists():
         return
     raw = rc_path.read_text(encoding="utf-8", errors="ignore")
@@ -330,31 +331,45 @@ def _disable_boot_monitor(sys_inner: Path, logger):
     has_disabled = False
     svc_header_idx = None
 
+    def _flush_svc():
+        nonlocal in_svc, has_disabled, svc_header_idx
+        if in_svc and not has_disabled and svc_header_idx is not None:
+            out_lines.insert(svc_header_idx + 1, "    disabled\n")
+        in_svc = False
+        has_disabled = False
+        svc_header_idx = None
+
     for line in normalized.splitlines(keepends=True):
         stripped = line.strip()
-        if re.match(r"^\s*start\s+boot_monitor_service\b", line):
+        m_start = re.match(r"^\s*start\s+(\S+)\b", line)
+        if m_start and m_start.group(1) in service_names:
             line = "# " + line
-        elif re.match(r"^service\s+boot_monitor_service\b", line):
-            in_svc = True
-            has_disabled = False
-            svc_header_idx = len(out_lines)
-        elif in_svc:
+        else:
             is_top_level = bool(line) and not line[0].isspace() and not stripped.startswith("#")
             if is_top_level:
-                if not has_disabled and svc_header_idx is not None:
-                    out_lines.insert(svc_header_idx + 1, "    disabled\n")
-                in_svc = False
-            elif re.match(r"^\s+disabled\b", line):
+                _flush_svc()
+                m_svc = re.match(r"^service\s+(\S+)\s+", line)
+                if m_svc and m_svc.group(1) in service_names:
+                    in_svc = True
+                    svc_header_idx = len(out_lines)
+            elif in_svc and re.match(r"^\s+disabled\b", line):
                 has_disabled = True
         out_lines.append(line)
 
-    if in_svc and not has_disabled and svc_header_idx is not None:
-        out_lines.insert(svc_header_idx + 1, "    disabled\n")
-
+    _flush_svc()
     new_text = "".join(out_lines)
     if new_text != raw:
         rc_path.write_text(new_text, encoding="utf-8")
-        logger.info("  [+] Disabled boot_monitor_service in init.boot_monitor_service.rc")
+        logger.info(f"  [+] Disabled {', '.join(sorted(service_names))} in {rc_path.name}")
+
+
+def _disable_incompatible_services(sys_inner: Path, logger):
+    """Disable OPLUS/QTI services that cause boot timeouts, lock-screen lag, or binder spam."""
+    se_init = sys_inner / "system_ext" / "etc" / "init"
+    _disable_init_services(se_init / "init.boot_monitor_service.rc", {"boot_monitor_service"}, logger)
+    _disable_init_services(se_init / "loc_sys_service.rc", {"loc_sys_service"}, logger)
+    _disable_init_services(se_init / "self_init_theia.rc", {"oplus_theias", "oplus_suspend_resume_monitors"}, logger)
+    _disable_init_services(se_init / "self_init_theia_screen_monitor.rc", {"theia_screen_monitor"}, logger)
 
 
 def _strip_oplus_features(sar_root: Path, logger):
@@ -736,7 +751,7 @@ def apply(context):
     _patch_libdmabufheap(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
-    _disable_boot_monitor(sys_inner, logger)
+    _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
 
     # Virtual audio policy XML from donor odm (if referenced by my_product)
