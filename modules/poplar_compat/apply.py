@@ -202,19 +202,38 @@ def apply(context):
         logger.warn(f"Target system dir not found at {target_sys_inner}; skipping ISA substitution.")
 
     # 2. 32-bit Vendor HAL Bridge (if ColorOS is 64-bit-only)
-    if not (sys_inner / "lib" / "libandroid.so").exists() and (target_sys_inner / "lib" / "libc.so").exists():
+    is_64bit_only_donor = not (sys_inner / "bin" / "app_process32").exists()
+    has_poplar_32bit = (
+        (target_sys_inner / "lib" / "bootstrap" / "libc.so").exists()
+        or (target_sys_inner / "lib" / "libc.so").is_symlink()
+    )
+    if is_64bit_only_donor and has_poplar_32bit:
         logger.info("  [*] Donor is 64-bit-only; preserving poplar 32-bit Bionic runtime for vendor HALs...")
+        poplar_runtime_apex = target_sys_inner / "apex" / "com.android.runtime.apex"
+        if poplar_runtime_apex.exists():
+            shutil.copy2(poplar_runtime_apex, sys_inner / "apex" / "com.android.runtime.apex")
+            logger.info("  [+] Ported poplar dual-arch (64+32-bit) com.android.runtime.apex")
+
         (sys_inner / "lib").mkdir(parents=True, exist_ok=True)
         (sys_inner / "lib" / "bootstrap").mkdir(parents=True, exist_ok=True)
+        (sys_inner / "bin" / "bootstrap").mkdir(parents=True, exist_ok=True)
         for fn in ("linker", "linker_asan"):
-            src_bin = target_sys_inner / "bin" / fn
-            if src_bin.exists():
-                shutil.copy2(src_bin, sys_inner / "bin" / fn)
-            src_boot_bin = target_sys_inner / "bin" / "bootstrap" / fn
-            if src_boot_bin.exists():
-                (sys_inner / "bin" / "bootstrap").mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_boot_bin, sys_inner / "bin" / "bootstrap" / fn)
+            for sub_dir in (Path("bin"), Path("bin") / "bootstrap"):
+                src_bin = target_sys_inner / sub_dir / fn
+                dst_bin = sys_inner / sub_dir / fn
+                if os.path.lexists(src_bin):
+                    if os.path.lexists(dst_bin):
+                        dst_bin.unlink()
+                    shutil.copy2(src_bin, dst_bin, follow_symlinks=False)
+                    if not dst_bin.is_symlink():
+                        dst_bin.chmod(0o755)
         copied_32 = copy_tree_merge(target_sys_inner / "lib", sys_inner / "lib", overwrite=False)
+        if (target_sys_inner / "system_ext" / "lib").exists():
+            copied_32 += copy_tree_merge(
+                target_sys_inner / "system_ext" / "lib",
+                sys_inner / "system_ext" / "lib",
+                overwrite=False,
+            )
         logger.info(f"  [+] Preserved {copied_32} 32-bit runtime libraries from poplar base")
 
     # 3. Root mountpoints (/cache, /persist) & symlinks (/bt_firmware, /firmware) & OPLUS fixes

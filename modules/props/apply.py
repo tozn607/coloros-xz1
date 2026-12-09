@@ -70,11 +70,12 @@ def apply(context):
         k, v = s.split("=", 1)
         tweak_pairs.append((k.strip(), v.strip()))
 
-    # Detect if system is 64-bit-only
+    # Detect if system is 64-bit-only (32-bit /system/lib/ is preserved for vendor HALs,
+    # while apps remain 64-bit-only when app_process32 is absent)
     sys_inner = fs_dir / "system" / "system" / "system"
     if not sys_inner.exists():
         sys_inner = fs_dir / "system" / "system"
-    if not (sys_inner / "lib" / "libandroid.so").exists():
+    if not (sys_inner / "bin" / "app_process32").exists():
         tweak_pairs.extend([
             ("ro.zygote", "zygote64"),
             ("dalvik.vm.dex2oat64.enabled", "true"),
