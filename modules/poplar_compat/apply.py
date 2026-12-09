@@ -160,6 +160,45 @@ def _patch_libdmabufheap(sys_inner: Path, logger):
             logger.warn(f"  [!] Could not find DmabufSetName symbol in {rel_path}")
 
 
+def _disable_boot_monitor(sys_inner: Path, logger):
+    """Disable OPLUS boot_monitor_service so first-boot dexopt does not trip a timeout reboot."""
+    rc_path = sys_inner / "system_ext" / "etc" / "init" / "init.boot_monitor_service.rc"
+    if not rc_path.exists():
+        return
+    raw = rc_path.read_text(encoding="utf-8", errors="ignore")
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    out_lines = []
+    in_svc = False
+    has_disabled = False
+    svc_header_idx = None
+
+    for line in normalized.splitlines(keepends=True):
+        stripped = line.strip()
+        if re.match(r"^\s*start\s+boot_monitor_service\b", line):
+            line = "# " + line
+        elif re.match(r"^service\s+boot_monitor_service\b", line):
+            in_svc = True
+            has_disabled = False
+            svc_header_idx = len(out_lines)
+        elif in_svc:
+            is_top_level = bool(line) and not line[0].isspace() and not stripped.startswith("#")
+            if is_top_level:
+                if not has_disabled and svc_header_idx is not None:
+                    out_lines.insert(svc_header_idx + 1, "    disabled\n")
+                in_svc = False
+            elif re.match(r"^\s+disabled\b", line):
+                has_disabled = True
+        out_lines.append(line)
+
+    if in_svc and not has_disabled and svc_header_idx is not None:
+        out_lines.insert(svc_header_idx + 1, "    disabled\n")
+
+    new_text = "".join(out_lines)
+    if new_text != raw:
+        rc_path.write_text(new_text, encoding="utf-8")
+        logger.info("  [+] Disabled boot_monitor_service in init.boot_monitor_service.rc")
+
+
 def _patch_fstab_text(txt: str) -> str:
     erofs_line = (
         "/dev/block/by-name/system                                    "
@@ -442,6 +481,7 @@ def apply(context):
 
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
+    _disable_boot_monitor(sys_inner, logger)
 
     # Virtual audio policy XML from donor odm (if referenced by my_product)
     odm_dir = fs_dir / "odm" / "odm" if (fs_dir / "odm" / "odm").is_dir() else fs_dir / "odm"
