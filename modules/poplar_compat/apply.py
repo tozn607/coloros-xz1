@@ -337,6 +337,21 @@ def _patch_oplus_performance_hal(sys_inner: Path, logger):
         _patch_elf_symbol_ret0(sys_inner / rel_path, sym_name, logger, "OplusPerformanceController::initHal")
 
 
+def _patch_inputflinger_ex(sys_inner: Path, logger):
+    """No-op OPLUS saupwk stability-HAL hooks in lib_inputflingerEx.so that block InputReader on power key."""
+    targets = (
+        ("_ZN7android16saupwkProcessKeyEib", "android::saupwkProcessKey"),
+        ("_ZN7android23getStatbilityHalServiceEv", "android::getStatbilityHalService"),
+        ("_ZN7android12saupwkIMInitEv", "android::saupwkIMInit"),
+    )
+    for rel_path in ("system_ext/lib64/lib_inputflingerEx.so", "system_ext/lib/lib_inputflingerEx.so"):
+        so_path = sys_inner / rel_path
+        if not so_path.exists():
+            continue
+        for sym, label in targets:
+            _patch_elf_symbol_ret0(so_path, sym, logger, label)
+
+
 def _disable_init_services(rc_path: Path, service_names: set[str], logger):
     """Disable targeted init services (comment `start` triggers and add `disabled`)."""
     if not rc_path.exists():
@@ -774,6 +789,7 @@ def apply(context):
     _patch_oplus_bindermonitor(sys_inner, logger)
     _patch_libdmabufheap(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
+    _patch_inputflinger_ex(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
