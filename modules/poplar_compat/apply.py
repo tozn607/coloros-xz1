@@ -352,6 +352,18 @@ def _patch_inputflinger_ex(sys_inner: Path, logger):
             _patch_elf_symbol_ret0(so_path, sym, logger, label)
 
 
+def _patch_qti_updateprof(sys_inner: Path, logger):
+    """No-op update_profiles in libupdateprof.qti.so so android.display doesn't block forever on missing qspmhal AIDL."""
+    so_path = sys_inner / "system_ext/lib64/libupdateprof.qti.so"
+    if not so_path.exists():
+        return
+    for sym, label in (
+        ("update_profiles", "update_profiles"),
+        ("_Z31getQspmhalViaSnapdragonServicesv", "getQspmhalViaSnapdragonServices"),
+    ):
+        _patch_elf_symbol_ret0(so_path, sym, logger, label)
+
+
 def _disable_init_services(rc_path: Path, service_names: set[str], logger):
     """Disable targeted init services (comment `start` triggers and add `disabled`)."""
     if not rc_path.exists():
@@ -790,6 +802,7 @@ def apply(context):
     _patch_libdmabufheap(sys_inner, logger)
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_inputflinger_ex(sys_inner, logger)
+    _patch_qti_updateprof(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
