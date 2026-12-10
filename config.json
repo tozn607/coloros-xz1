@@ -141,8 +141,7 @@
       "priv-app/HeyCast*",
       "priv-app/OCar*",
       "priv-app/OShare*",
-      "priv-app/HeyTapSpeechAssist*",
-      "priv-app/FindMyPhone*"
+      "priv-app/HeyTapSpeechAssist*"
     ],
     "system": [
       "priv-app/LocalTransport*",
