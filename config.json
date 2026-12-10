@@ -179,6 +179,8 @@
     "ro.product.locale=en-US",
     "ro.vndk.lite=false",
     "ro.cp_system_other_odex=0",
+    "pm.dexopt.first-boot=skip",
+    "pm.dexopt.boot-after-ota=skip",
     "ro.bpf.kver_override=5.10.199",
     "# === POPLAR DISPLAY (5.2\" 1080x1920 60Hz LCD) ===",
     "ro.sf.lcd_density=430",
