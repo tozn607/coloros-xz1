@@ -13,9 +13,9 @@
     "block_size": 4096
   },
   "donor_device": {
-    "name": "OPPO Reno16",
-    "model": "CPH2865",
-    "codename": "OP6307L1",
+    "name": "OPPO Find X8 Ultra",
+    "model": "PKU110",
+    "codename": "OP5DD2L1",
     "os_version": "ColorOS 17",
     "partitions": [
       "system",

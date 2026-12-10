@@ -1,9 +1,9 @@
 # ColorOS-XZ1
 ![android](https://img.shields.io/badge/android-17-orange)
-![donor](https://img.shields.io/badge/donor-ColorOS%2017%20(CPH2865)-blue)
+![donor](https://img.shields.io/badge/donor-ColorOS%2017%20(PKU110)-blue)
 ![device](https://img.shields.io/badge/target-Xperia%20XZ1%20(poplar)-green)
 
-Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `poplar`, Snapdragon 835 `msm8998`, Linux 4.19), using **LineageOS 24.0 (`poplar`)** as the hardware/kernel/vendor base and **OPPO Reno16 (`CPH2865`, ColorOS 17)** as the system donor.
+Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `poplar`, Snapdragon 835 `msm8998`, Linux 4.19), using **LineageOS 24.0 (`poplar`)** as the hardware/kernel/vendor base and **OPPO Find X8 Ultra (`PKU110`, ColorOS 17)** as the system donor.
 
 ## Architecture Overview
 
@@ -15,7 +15,7 @@ Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `p
 ## Quick Start
 
 Place both firmware zips in `input/`:
-- `CPH2865_17.0.1.200-Reno16.zip`
+- `PKU110_17.0.1.201-FindX8Ultra.zip`
 - `lineage-24.0-*-poplar.zip`
 
 ```bash

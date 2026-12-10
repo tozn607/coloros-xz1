@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ColorOS 17 Porting Engine for Sony Xperia XZ1 (poplar / msm8998)
-Donor : OPPO Reno16 (CPH2865) - ColorOS 17 (Android 17 / SDK 37)
+Donor : OPPO Find X8 Ultra (PKU110) - ColorOS 17 (Android 17 / SDK 37)
 Base  : LineageOS 24.0 (poplar) - Android 17 / Linux 4.19
 """
 
@@ -124,12 +124,19 @@ class PortEngine:
         target_codename = self.config["target_device"]["codename"].upper()
         donor_model = self.config["donor_device"]["model"].upper()
 
+        donor_fallback = None
         for z in zips:
             name_up = z.name.upper()
             if target_codename in name_up or "LINEAGE" in name_up:
-                target_zip = z
-            elif donor_model in name_up or "RENO" in name_up or "COLOROS" in name_up:
+                if target_codename in name_up or target_zip is None:
+                    target_zip = z
+            elif donor_model in name_up:
                 donor_zip = z
+            elif "FIND" in name_up or "RENO" in name_up or "COLOROS" in name_up:
+                if donor_fallback is None:
+                    donor_fallback = z
+        if donor_zip is None:
+            donor_zip = donor_fallback
 
         if not target_zip or not donor_zip:
             Logger.error(f"Could not locate both target ({target_codename}) and donor ({donor_model}) zips in {INPUT_DIR}")
