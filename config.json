@@ -89,7 +89,8 @@
       "priv-app/PrivateComputeServices*",
       "priv-app/RemoteControl*",
       "priv-app/HotwordEnrollment*",
-      "priv-app/SystemClone*"
+      "priv-app/SystemClone*",
+      "overlay/*framework_res_overlay.display.product*"
     ],
     "my_stock": [
       "app/Aod*",
