@@ -189,6 +189,8 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
     }
 
     total_applied = []
