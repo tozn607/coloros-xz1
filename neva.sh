@@ -9,7 +9,7 @@ show_banner() {
     cat << "EOF"
 ==========================================================
  ColorOS 17 Porting Engine -> Sony Xperia XZ1 (poplar)
- Donor: OPPO Reno16 (PMM110) | Base: LineageOS 24.0 (4.19)
+ Donor: OPPO Reno16 (CPH2865) | Base: LineageOS 24.0 (4.19)
 ==========================================================
 EOF
 }
