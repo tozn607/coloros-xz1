@@ -586,7 +586,7 @@ service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/l
 
 
 def _install_poplar_boot_compat(sys_inner: Path, logger):
-    """Ensure setup-complete flags are set when OplusBootReg is debloated."""
+    """Clear forced 408 density if present on boot."""
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_poplar_compat.rc"
@@ -594,15 +594,15 @@ def _install_poplar_boot_compat(sys_inner: Path, logger):
 on property:sys.boot_completed=1
     start neva_poplar_compat
 
-service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings get global device_provisioned)\\\" != \\\"1\\\" ]; then /system/bin/settings put global device_provisioned 1; fi; if [ \\\"$(/system/bin/settings get secure user_setup_complete)\\\" != \\\"1\\\" ]; then /system/bin/settings put secure user_setup_complete 1; fi; if [ \\\"$(/system/bin/settings get secure display_density_forced)\\\" = \\\"408\\\" ]; then /system/bin/settings delete secure display_density_forced; fi"
-    user system
-    group system
+service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings get secure display_density_forced)\\\" = \\\"408\\\" ]; then /system/bin/settings delete secure display_density_forced; fi"
+    user root
+    group root
     seclabel u:r:shell:s0
     disabled
     oneshot
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (setup-complete + density guard)")
+    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
 
 
 def apply(context):
