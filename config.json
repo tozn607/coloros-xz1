@@ -224,7 +224,7 @@
     "ro.density.screenzoom.fdh=360,395,430,465,500",
     "ro.density.screenzoom.qdh=360,395,430,465,500",
     "ro.display.underscreen.lightsensor.support=0",
-    "ro.oplus.key.actionbutton=0",
+    "ro.oplus.key.actionbutton=1",
     "persist.oplus.display.vrr=0",
     "persist.oplus.display.vrr.adfr=0",
     "persist.oplus.display.vrr.pdfr=0",

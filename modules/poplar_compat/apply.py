@@ -156,11 +156,17 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
                 m_name = get_string(name_idx)
                 key = (cls_desc, m_name)
                 if key in patches:
-                    insns = patches[key]
+                    spec = patches[key]
                     regs_sz, _ins, _outs, _tries, _dbg, insns_size = struct.unpack_from("<HHHHII", data, code_off)
-                    if insns_size * 2 >= len(insns) and (regs_sz >= 1 or insns == b"\x0e\x00"):
-                        ins_start = code_off + 16
-                        padded = insns + b"\x00" * (insns_size * 2 - len(insns))
+                    ins_start = code_off + 16
+                    if isinstance(spec, tuple):
+                        expected_prefix, new_prefix = spec
+                        if insns_size * 2 >= len(expected_prefix) and len(expected_prefix) == len(new_prefix):
+                            if data[ins_start:ins_start + len(expected_prefix)] == expected_prefix:
+                                data[ins_start:ins_start + len(new_prefix)] = new_prefix
+                                applied.append(key)
+                    elif insns_size * 2 >= len(spec) and (regs_sz >= 1 or spec == b"\x0e\x00"):
+                        padded = spec + b"\x00" * (insns_size * 2 - len(spec))
                         if data[ins_start:ins_start + len(padded)] != padded:
                             data[ins_start:ins_start + len(padded)] = padded
                         applied.append(key)
@@ -191,6 +197,10 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/policy/StrategyActionButtonKeyLaunchApp;", "actionInterceptKeyBeforeQueueing"): (
+            bytes.fromhex("13000c03"),  # const/16 v0, 780 (OPLUS Action Button)
+            bytes.fromhex("13001b00"),  # const/16 v0, 27  (KEYCODE_CAMERA)
+        ),
     }
 
     total_applied = []

@@ -116,7 +116,6 @@ def apply(context):
         "persist.oplus.display.vrr.high.load.refresh.rate",
         "persist.oplus.display.ogfr.exclusive",
         "traced.relay_producer_port",
-        "ro.oplus.key.actionbutton",
         "ro.vendor.oplus.radio.satellite_tt_support",
         "ro.oplus.radio.satellite_camera_support",
         "ro.oplus.radio.satellite_audio_route",
