@@ -53,6 +53,27 @@ def apply(context):
         if d.is_dir() and d.name.startswith("my_"):
             part_roots[d.name] = d
 
+    restored = 0
+    for cat, app_names in config.get("restore_del_apps", {}).items():
+        base_dir = part_roots.get(cat)
+        if not base_dir or not base_dir.exists():
+            continue
+        app_dir = base_dir / "app"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        for app_name in app_names:
+            for del_sub in ("del-app", "del-app-pre"):
+                src_app = base_dir / del_sub / app_name
+                if src_app.exists():
+                    dst_app = app_dir / app_name
+                    if dst_app.exists():
+                        shutil.rmtree(dst_app, ignore_errors=True)
+                    shutil.move(str(src_app), str(dst_app))
+                    restored += 1
+                    logger.info(f"  [+] Restored {cat}/{del_sub}/{app_name} -> {cat}/app/{app_name}")
+                    break
+    if restored:
+        logger.success(f"Restored {restored} essential ColorOS app(s) from del-app.")
+
     purged = 0
     for cat, patterns in config.get("debloat", {}).items():
         base_dir = part_roots.get(cat)

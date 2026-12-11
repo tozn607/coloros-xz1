@@ -100,10 +100,10 @@
       "app/AIUnit*",
       "app/AIMemory*",
       "app/SecurePay*",
-      "app/OppoCompass2*",
       "app/KeKePay*",
-      "app/Music*",
-      "app/NewSoundRecorder*",
+      "app/CloudService*",
+      "app/DigitalWellBeing*",
+      "app/SmartSideBar*",
       "app/ChildrenSpace*",
       "app/FloatAssistant*",
       "app/HealthCheck*",
@@ -152,6 +152,9 @@
       "app/BTtestmode*",
       "app/CrashBox*",
       "app/LogKit*",
+      "app/LogTrialCommercial*",
+      "app/CloudAccService*",
+      "app/Stk*",
       "app/Olc*",
       "app/ModemTestBox*",
       "app/NetworkAssistSys*",
@@ -159,6 +162,19 @@
       "app/QCC*",
       "app/wifirftest*",
       "app/OplusCommercialEngineerCamera*"
+    ]
+  },
+  "restore_del_apps": {
+    "my_stock": [
+      "Calculator2",
+      "Calendar",
+      "Clock",
+      "FileManager",
+      "Music",
+      "NewSoundRecorder",
+      "OppoCompass2",
+      "OppoNote2",
+      "OppoWeather2"
     ]
   },
   "build_prop_tweaks": [
