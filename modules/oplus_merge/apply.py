@@ -116,6 +116,19 @@ def apply(context):
         "persist.oplus.display.vrr.high.load.refresh.rate",
         "persist.oplus.display.ogfr.exclusive",
         "traced.relay_producer_port",
+        "ro.oplus.key.actionbutton",
+        "ro.vendor.oplus.radio.satellite_tt_support",
+        "ro.oplus.radio.satellite_camera_support",
+        "ro.oplus.radio.satellite_audio_route",
+        "persist.bluetooth.satellite_coex.support",
+        "ro.oplus.radio.dual_nr_toggle_enabled",
+        "ro.oplus.radio.sub_slot_support_sa",
+        "ro.oplus.radio.dual_nr_enabled",
+        "ro.oplus.haptic.lra_value_set",
+        "persist.sys.feature.dolby_vision",
+        "persist.sys.feature.dolby_vision_app",
+        "persist.sys.feature.hdr_vision_app",
+        "ro.audio.spatializer_headtracking_support_hogp",
     }
 
     for part in my_parts:

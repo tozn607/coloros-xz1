@@ -418,8 +418,35 @@ def _disable_incompatible_services(sys_inner: Path, logger):
     _disable_init_services(se_init / "self_init_theia_screen_monitor.rc", {"theia_screen_monitor"}, logger)
 
 
+def _strip_xml_features(xml_path: Path, needles: list[str]) -> bool:
+    """Remove single-line or multi-line XML feature elements matching any needle without breaking XML."""
+    import xml.etree.ElementTree as ET
+    raw = xml_path.read_text(encoding="utf-8", errors="ignore")
+    updated = raw
+    for needle in needles:
+        esc = re.escape(needle)
+        # Remove multi-line <tag ...needle...>...</tag> blocks first, then single-line <tag ...needle.../>
+        updated = re.sub(
+            rf"^[ \t]*<([A-Za-z0-9_:-]+)\b[^>]*{esc}[^>]*>(?:(?!</\1>).)*</\1>[ \t]*\r?\n?",
+            "",
+            updated,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        updated = re.sub(
+            rf"^[ \t]*<[^>]*{esc}[^>]*/>[ \t]*\r?\n?",
+            "",
+            updated,
+            flags=re.MULTILINE,
+        )
+    if updated == raw:
+        return False
+    ET.fromstring(updated)
+    xml_path.write_text(updated, encoding="utf-8")
+    return True
+
+
 def _strip_oplus_features(sar_root: Path, logger):
-    """Remove donor Reno16 hardware/display features incompatible with XZ1 (poplar)."""
+    """Remove donor hardware/display features incompatible with XZ1 (poplar)."""
     rules = [
         (
             sar_root / "my_product" / "etc" / "permissions" / "oplus.product.display_features.xml",
@@ -446,6 +473,35 @@ def _strip_oplus_features(sar_root: Path, logger):
             sar_root / "my_product" / "etc" / "extension" / "com.oplus.app-features.xml",
             [
                 "com.oplus.systemui.panoramic_aod.enable",
+                "oplus.power.wirelesschgwhenwired.support",
+                "os.charge.settings.wirelesscharging.power",
+                "oplus.power.onwirelesscharger.support",
+                "os.charge.settings.wirelesscharge.support",
+                "os.charge.settings.wirelesschargingcoil.position",
+                "com.oplus.plc_charge.support",
+                "com.oplus.fullscene_plc_charge.support",
+                "com.aiunit.aon.",
+            ],
+        ),
+        (
+            sar_root / "my_product" / "etc" / "extension" / "feature_com.android.battery.xml",
+            [
+                "oplus.power.onwirelesscharger.support",
+            ],
+        ),
+        (
+            sar_root / "my_product" / "etc" / "extension" / "com.oplus.oplus-feature.xml",
+            [
+                "oplus.software.vibrator.",
+                "oplus.software.radio.support_5g",
+                "oplus.software.radio.support_dual_nr",
+                "oplus.software.radio.smart5g_",
+                "oplus.software.radio.vonr_",
+                "oplus.software.radio.support_vonr_plus",
+                "oplus.software.radio.tt_satellite_support",
+                "oplus.software.radio.satellite_earpiece_disable",
+                "oplus.software.aon_",
+                "oplus.hardware.aon_enable",
             ],
         ),
         (
@@ -456,18 +512,27 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "vibrator_oplus_v1",
                 "vibrator_xlinear_type",
                 "vibration_keyboard_convert",
+                "oplus.software.vibrator_qcom_lmvibrator",
+                "oplus.hardware.vibrator_style_switch",
+                "oplus.software.vibrator_luxunvibrator",
             ],
         ),
         (
             sar_root / "my_product" / "etc" / "permissions" / "com.oppo.features_allnet_android.xml",
             [
                 "vibrator_qcom_lmvibrator",
+                "oplus.power.onwirelesscharger.support",
+                "oppo.hardware.fingerprint.optical.support",
+                "oppo.back.touch.fingerprint.sensor",
+                "oppo.common.support.curved.display",
+                "oppo.ovs.smartmic.support",
+                "oppo.breeno.three.words.support",
             ],
         ),
         (
-            sar_root / "my_product" / "etc" / "extension" / "com.oplus.oplus-feature.xml",
+            sar_root / "my_product" / "etc" / "permissions" / "oplus.features.connectivity.xml",
             [
-                "oplus.software.vibrator.",
+                "oplus.software.bt.satellite_coex",
             ],
         ),
         (
@@ -499,10 +564,7 @@ def _strip_oplus_features(sar_root: Path, logger):
     ]
     for xml_path, needles in rules:
         if xml_path.exists():
-            before = xml_path.read_text(encoding="utf-8", errors="ignore")
-            _drop_lines_containing(xml_path, needles)
-            after = xml_path.read_text(encoding="utf-8", errors="ignore")
-            if after != before:
+            if _strip_xml_features(xml_path, needles):
                 logger.info(f"  [+] Stripped incompatible OPLUS features from {xml_path.relative_to(sar_root)}")
 
 
