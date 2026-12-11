@@ -89,6 +89,9 @@
       "priv-app/RemoteControl*",
       "priv-app/HotwordEnrollment*",
       "priv-app/SystemClone*",
+      "priv-app/NewCallSdk*",
+      "priv-app/AICallAssistant*",
+      "priv-app/OVoiceManagerService*",
       "overlay/*framework_res_overlay.display.product*"
     ],
     "my_stock": [
@@ -115,6 +118,9 @@
       "app/AssistantScreen*",
       "app/ColorAccessibilityAssistant*",
       "app/ColorDirectService*",
+      "app/AIWriter*",
+      "app/StdSP*",
+      "opex/Omoji.opex",
       "del-app/*",
       "priv-app/OplusGames*",
       "priv-app/KeKeThemeSpace*",
