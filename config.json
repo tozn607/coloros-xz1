@@ -67,7 +67,6 @@
     ],
     "my_product": [
       "app/AONService*",
-      "app/OplusCamera*",
       "app/AudioEffectCenter*",
       "app/Baidu*",
       "app/Colorx*",

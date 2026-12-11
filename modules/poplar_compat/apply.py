@@ -941,5 +941,14 @@ def apply(context):
     _install_boot_logger(sys_inner, target_vendor, logger)
     _install_poplar_boot_compat(sys_inner, logger)
 
+    # 6. Port LineageOS Aperture camera as a guaranteed-working Camera2 fallback alongside OplusCamera
+    src_aperture = target_sys_inner / "product" / "app" / "Aperture" / "Aperture.apk"
+    if src_aperture.exists():
+        dst_aperture_dir = sys_inner / "product" / "app" / "Aperture"
+        dst_aperture_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_aperture, dst_aperture_dir / "Aperture.apk")
+        (dst_aperture_dir / "Aperture.apk").chmod(0o644)
+        logger.info("  [+] Ported LineageOS Aperture.apk -> /system/product/app/Aperture/Aperture.apk")
+
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True
