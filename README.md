@@ -8,6 +8,7 @@ Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `p
 
 ## Pre-built ROM Downloads
 * [Google Drive](https://drive.google.com/drive/folders/1ZbAquHqRBA2e6Co8CUDQhzyJWaQa3NmX?usp=share_link)
+* [OrangeFox Recovery](https://github.com/h0353914-yoshino/lineageos-releases/releases/download/orangefox-R12.0-20261208/OrangeFox-R12.0-16.0-20261208-Unofficial-poplar.img)
 
 
 ## Architecture Overview
