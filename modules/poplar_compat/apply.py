@@ -685,6 +685,24 @@ service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings ge
     logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
 
 
+def _install_oplus_camera_sdk(sar_root: Path, sys_inner: Path, logger):
+    """Merge my_product/product_overlay into /system/product so OplusCamera's CameraUnit SDK JARs load."""
+    import xml.etree.ElementTree as ET
+    prod_overlay = sar_root / "my_product" / "product_overlay"
+    if not prod_overlay.exists():
+        return
+    dst_product = sys_inner / "product"
+    copied = copy_tree_merge(prod_overlay, dst_product, overwrite=True)
+    sdk_xml = dst_product / "etc" / "permissions" / "com.oplus.camera.unit.sdk_product.xml"
+    if sdk_xml.exists():
+        txt = sdk_xml.read_text(encoding="utf-8", errors="ignore")
+        fixed = re.sub(r"<\?\s+xml\b", "<?xml", txt, count=1)
+        if fixed != txt:
+            sdk_xml.write_text(fixed, encoding="utf-8")
+        ET.fromstring(sdk_xml.read_text(encoding="utf-8", errors="ignore"))
+    logger.info(f"  [+] Merged my_product/product_overlay -> /system/product ({copied} files) for OplusCamera SDK")
+
+
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
     """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
     cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
@@ -1064,7 +1082,8 @@ def apply(context):
     _install_boot_logger(sys_inner, target_vendor, logger)
     _install_poplar_boot_compat(sys_inner, logger)
 
-    # 6. Port LineageOS Aperture camera as a guaranteed-working Camera2 fallback alongside OplusCamera
+    # 6. Merge OplusCamera unit SDK overlay into /system/product & port LineageOS Aperture camera fallback
+    _install_oplus_camera_sdk(sar_root, sys_inner, logger)
     src_aperture = target_sys_inner / "product" / "app" / "Aperture" / "Aperture.apk"
     if src_aperture.exists():
         dst_aperture_dir = sys_inner / "product" / "app" / "Aperture"
