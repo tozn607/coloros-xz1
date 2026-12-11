@@ -1175,7 +1175,7 @@ def apply(context):
     _install_boot_logger(sys_inner, target_vendor, logger)
     _install_poplar_boot_compat(sys_inner, logger)
 
-    # 6. Port LineageOS Aperture camera (confirmed working on poplar cald HAL)
+    # 6. Port LineageOS Aperture camera (confirmed working on poplar cald HAL) & AOSP WebView (for Google login)
     src_aperture = target_sys_inner / "product" / "app" / "Aperture" / "Aperture.apk"
     if src_aperture.exists():
         dst_aperture_dir = sys_inner / "product" / "app" / "Aperture"
@@ -1183,6 +1183,14 @@ def apply(context):
         shutil.copy2(src_aperture, dst_aperture_dir / "Aperture.apk")
         (dst_aperture_dir / "Aperture.apk").chmod(0o644)
         logger.info("  [+] Ported LineageOS Aperture.apk -> /system/product/app/Aperture/Aperture.apk")
+
+    src_webview = target_sys_inner / "product" / "app" / "webview" / "webview.apk"
+    if src_webview.exists():
+        dst_webview_dir = sys_inner / "product" / "app" / "webview"
+        dst_webview_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_webview, dst_webview_dir / "webview.apk")
+        (dst_webview_dir / "webview.apk").chmod(0o644)
+        logger.info("  [+] Ported LineageOS com.android.webview -> /system/product/app/webview/webview.apk")
 
     # 7. Install Google Play Store (Phonesky), fix default wallpaper, and install rounded-corner RRO overlay
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)

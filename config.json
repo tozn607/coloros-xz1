@@ -81,6 +81,7 @@
       "app/Chrome64*",
       "app/talkback*",
       "app/EmojiKeyboard*",
+      "app/WebViewGoogle64CN*",
       "del-app/*",
       "del-app-pre/*",
       "priv-app/GoogleVelvet_CTS*",
