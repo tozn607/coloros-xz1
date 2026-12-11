@@ -478,6 +478,9 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "super_volume_3x",
                 "super_volume_call_earpiece",
                 "spatializer_speaker",
+                "oplus.software.display.dynamic_fps_switch",
+                "oplus.software.display.multi_device_decrease_refresh_rate",
+                "oplus.software.display.refreshrate_default_smart",
             ],
         ),
         (
@@ -586,7 +589,10 @@ on post-fs-data
     mkdir /data/neva 0775 shell log
     start neva_bootlog
 
-service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/logcat -b all -v threadtime -f /data/neva/boot.log & while true; do /system/bin/dmesg > /data/neva/dmesg.txt 2>/dev/null; /system/bin/getprop > /data/neva/props.txt; /system/bin/sleep 2 || break; done"
+on property:sys.boot_completed=1
+    stop neva_bootlog
+
+service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/logcat -b all -v threadtime -f /data/neva/boot.log & lc_pid=$!; while true; do /system/bin/dmesg > /data/neva/dmesg.txt 2>/dev/null; /system/bin/getprop > /data/neva/props.txt; if [ \\\"$(/system/bin/getprop sys.boot_completed)\\\" = \\\"1\\\" ]; then kill $lc_pid 2>/dev/null; break; fi; /system/bin/sleep 2 || break; done"
     user shell
     group shell log readproc system
     seclabel u:r:shell:s0

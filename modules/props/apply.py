@@ -90,6 +90,7 @@ def apply(context):
         (r"^ro\.adb\.secure=.*$", "ro.adb.secure=0"),
         (r"^ro\.secure=.*$", "ro.secure=0"),
         (r"^ro\.debuggable=.*$", "ro.debuggable=1"),
+        (r"^traced\.relay_producer_port=.*\n?", ""),
     ]
 
     prop_files = sorted(set(

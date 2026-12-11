@@ -115,6 +115,7 @@ def apply(context):
         "persist.oplus.display.vrr",
         "persist.oplus.display.vrr.high.load.refresh.rate",
         "persist.oplus.display.ogfr.exclusive",
+        "traced.relay_producer_port",
     }
 
     for part in my_parts:
