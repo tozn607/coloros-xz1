@@ -699,6 +699,22 @@ service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings ge
     logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
 
 
+def _fix_default_wallpaper(sar_root: Path, logger):
+    """Switch first-boot default wallpaper from broken Zhufeng video live wallpaper to static default_wallpaper.webp."""
+    import xml.etree.ElementTree as ET
+    maps_xml = sar_root / "my_product" / "decouping_wallpaper" / "default" / "phone_color_default_theme_maps.xml"
+    if not maps_xml.exists():
+        return
+    txt = maps_xml.read_text(encoding="utf-8", errors="ignore")
+    updated = txt.replace("<DefaultWallpaper>NA</DefaultWallpaper>", "<DefaultWallpaper>default_wallpaper.webp</DefaultWallpaper>")
+    updated = updated.replace("<DefaultWallpaperLock>NA</DefaultWallpaperLock>", "<DefaultWallpaperLock>default_wallpaper_lock.webp</DefaultWallpaperLock>")
+    updated = re.sub(r"^[ \t]*<DefaultWallpaperComponent>.*?</DefaultWallpaperComponent>[ \t]*\r?\n?", "", updated, flags=re.MULTILINE)
+    if updated != txt:
+        ET.fromstring(updated)
+        maps_xml.write_text(updated, encoding="utf-8")
+        logger.info("  [+] Switched default first-boot wallpaper to static default_wallpaper.webp")
+
+
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
     """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
     cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
@@ -1087,8 +1103,9 @@ def apply(context):
         (dst_aperture_dir / "Aperture.apk").chmod(0o644)
         logger.info("  [+] Ported LineageOS Aperture.apk -> /system/product/app/Aperture/Aperture.apk")
 
-    # 7. Install Google Play Store (Phonesky) and strip CN GMS restrictions
+    # 7. Install Google Play Store (Phonesky), strip CN GMS restrictions, and fix default wallpaper
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
+    _fix_default_wallpaper(sar_root, logger)
 
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True
