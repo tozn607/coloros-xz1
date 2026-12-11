@@ -502,6 +502,7 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.software.radio.satellite_earpiece_disable",
                 "oplus.software.aon_",
                 "oplus.hardware.aon_enable",
+                "oplus.hardware.face.alternate_face_support",
             ],
         ),
         (
@@ -515,6 +516,19 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "oplus.software.vibrator_qcom_lmvibrator",
                 "oplus.hardware.vibrator_style_switch",
                 "oplus.software.vibrator_luxunvibrator",
+                "oplus.software.face_closeeye_detect",
+            ],
+        ),
+        (
+            sar_root / "my_stock" / "etc" / "permissions" / "com.oplus.android-features.xml",
+            [
+                "android.hardware.biometrics.face",
+            ],
+        ),
+        (
+            sar_root / "my_product" / "etc" / "extension" / "feature_com.android.settings.xml",
+            [
+                "com.android.settings.colored_mask_for_aon_face_enroll",
             ],
         ),
         (
