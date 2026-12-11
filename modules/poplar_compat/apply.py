@@ -623,9 +623,70 @@ service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings ge
     logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
 
 
+def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
+    """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
+    cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
+    if not cache_apk.exists():
+        cph_zips = sorted((base_dir / "input").glob("CPH2865*.zip"))
+        if not cph_zips:
+            logger.warn("  [!] Neither cached Phonesky.apk nor CPH2865*.zip found; skipping Play Store install.")
+            return
+        from engine.extractors import extract_payload_from_zip
+        with tempfile.TemporaryDirectory(prefix="cph_gms_") as td:
+            td_p = Path(td)
+            extract_payload_from_zip(
+                cph_zips[0],
+                td_p / "parts",
+                target_partitions={"my_product"},
+                zstd_bin=bin_dir / "zstd",
+            )
+            img = td_p / "parts" / "my_product.img"
+            if img.exists():
+                unpack_image(img, td_p / "unpacked", bin_dir)
+                for cand in (
+                    td_p / "unpacked" / "my_product" / "priv-app" / "Phonesky" / "Phonesky.apk",
+                    td_p / "unpacked" / "priv-app" / "Phonesky" / "Phonesky.apk",
+                ):
+                    if cand.exists():
+                        cache_apk.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(cand, cache_apk)
+                        break
+
+    if not cache_apk.exists():
+        logger.warn("  [!] Phonesky.apk could not be located; skipping Play Store install.")
+        return
+
+    my_prod = sar_root / "my_product"
+    dst_dir = my_prod / "priv-app" / "Phonesky"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cache_apk, dst_dir / "Phonesky.apk")
+    (dst_dir / "Phonesky.apk").chmod(0o644)
+    logger.info("  [+] Installed Google Play Store -> /my_product/priv-app/Phonesky/Phonesky.apk")
+
+    updater_dir = my_prod / "priv-app" / "GooglePlayServicesUpdater"
+    if updater_dir.exists():
+        shutil.rmtree(updater_dir, ignore_errors=True)
+        logger.info("  [-] Removed CN stub /my_product/priv-app/GooglePlayServicesUpdater")
+
+    for cn_rel in (
+        "etc/permissions/oplus_google_cn_gms_features.xml",
+        "etc/permissions/oplus.feature.control_cn_gms.xml",
+        "overlay/GmsConfigOverlayCommonCN",
+    ):
+        p = my_prod / cn_rel
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+            logger.info(f"  [-] Removed CN GMS restriction /my_product/{cn_rel}")
+        elif p.exists() or p.is_symlink():
+            p.unlink(missing_ok=True)
+            logger.info(f"  [-] Removed CN GMS restriction /my_product/{cn_rel}")
+
+
 def apply(context):
     fs_dir = Path(context["fs_dir"])
     target_fs_dir = Path(context["target_fs_dir"])
+    base_dir = Path(context["base_dir"])
+    work_dir = Path(context["work_dir"])
     bin_dir = Path(context["bin_dir"])
     logger = context["logger"]
 
@@ -949,6 +1010,9 @@ def apply(context):
         shutil.copy2(src_aperture, dst_aperture_dir / "Aperture.apk")
         (dst_aperture_dir / "Aperture.apk").chmod(0o644)
         logger.info("  [+] Ported LineageOS Aperture.apk -> /system/product/app/Aperture/Aperture.apk")
+
+    # 7. Install Google Play Store (Phonesky) and strip CN GMS restrictions
+    _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
 
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True
