@@ -5,6 +5,11 @@
 
 Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `poplar`, Snapdragon 835 `msm8998`, Linux 4.19), using **LineageOS 24.0 (`poplar`)** as the hardware/kernel/vendor base and **OPPO Find X8 Ultra (`PKU110`, ColorOS 17)** as the system donor.
 
+
+## Pre-built ROM Downloads
+* [Google Drive](https://drive.google.com/drive/folders/1ZbAquHqRBA2e6Co8CUDQhzyJWaQa3NmX?usp=share_link)
+
+
 ## Architecture Overview
 
 - **Zero-Dependency Extractors (`engine/extractors.py`)**: Stream-extracts ColorOS partitions directly from `payload.bin` inside the donor OTA ZIP and reconstructs `poplar`'s `system.new.dat.br` / `vendor.new.dat.br` block images.
@@ -31,3 +36,6 @@ Outputs are generated in `output/`:
 - `output/system.img`
 - `output/vendor.img`
 - `output/coloros-poplar-*.zip` (when `--zip` is used)
+
+## Credits
+https://github.com/h0353914-yoshino/lineageos-releases
