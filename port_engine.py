@@ -580,35 +580,43 @@ class PortEngine:
         assert b"fileencryption=ice" not in ven_data, "fileencryption=ice still present in vendor_patched.img!"
         Logger.success("  [+] Patched vendor.img in-place (removed fileencryption=ice from /vendor/etc/fstab.qcom)")
 
-        # Patch /vendor/etc/media_codecs.xml in-place to allow portrait dimensions (1080x2400) on HW decoders
-        swap_feature = b'<Feature name="can-swap-width-height" />\n'
-        perf_anchor = b'<Limit name="performance-point-3840x2160"'
+        # Patch /vendor/etc/media_codecs*.xml in-place to allow portrait dimensions (1080x2400) on HW decoders
+        swap_feature = b'<Feature name="can-swap-width-height" />'
+        adaptive_anchor = b'<Feature name="adaptive-playback" />'
+        closing = b"</MediaCodec>"
+        total_patched = 0
         for codec in (b"hevc", b"vp8", b"vp9"):
             marker = b'<MediaCodec name="OMX.qcom.video.decoder.' + codec + b'"'
-            codec_hits = ven_data.count(marker)
-            if codec_hits != 1:
-                Logger.error(f"Expected 1 occurrence of {marker.decode()} in vendor.img, found {codec_hits}")
-                sys.exit(1)
-            start = ven_data.index(marker)
-            end = ven_data.index(b"</MediaCodec>", start) + len(b"</MediaCodec>")
-            old_blk = ven_data[start:end]
-            assert b"can-swap-width-height" not in old_blk, f"{codec.decode()} already has can-swap-width-height!"
-            assert perf_anchor in old_blk, f"Expected {perf_anchor.decode()} in {codec.decode()} block!"
-            inserted = old_blk.replace(perf_anchor, swap_feature + perf_anchor, 1)
-            compact = re.sub(rb"\n +", rb"\n", inserted)
-            pad_len = len(old_blk) - len(compact)
-            if pad_len < 0:
-                Logger.error(f"Not enough whitespace in {codec.decode()} MediaCodec block to fit can-swap-width-height ({pad_len})")
-                sys.exit(1)
-            closing = b"</MediaCodec>"
-            new_blk = compact[:-len(closing)] + (b" " * pad_len) + closing
-            assert len(new_blk) == len(old_blk), f"In-place {codec.decode()} patch length mismatch!"
-            ET.fromstring(new_blk)
-            ven_data = ven_data[:start] + new_blk + ven_data[end:]
+            patched_count = 0
+            pos = 0
+            while True:
+                pos = ven_data.find(marker, pos)
+                if pos == -1:
+                    break
+                end = ven_data.index(closing, pos) + len(closing)
+                old_blk = ven_data[pos:end]
+                if b'update="true"' in old_blk or b"can-swap-width-height" in old_blk:
+                    pos = end
+                    continue
+                assert adaptive_anchor in old_blk, f"Expected {adaptive_anchor.decode()} in {codec.decode()} block!"
+                inserted = old_blk.replace(adaptive_anchor, adaptive_anchor + b"\n" + swap_feature, 1)
+                compact = re.sub(rb"\n +", rb"\n", inserted)
+                pad_len = len(old_blk) - len(compact)
+                if pad_len < 0:
+                    Logger.error(f"Not enough whitespace in {codec.decode()} MediaCodec block to fit can-swap-width-height ({pad_len})")
+                    sys.exit(1)
+                new_blk = compact[:-len(closing)] + (b" " * pad_len) + closing
+                assert len(new_blk) == len(old_blk), f"In-place {codec.decode()} patch length mismatch!"
+                ET.fromstring(new_blk)
+                ven_data = ven_data[:pos] + new_blk + ven_data[end:]
+                patched_count += 1
+                total_patched += 1
+                pos = end
+            assert patched_count >= 1, f"No MediaCodec blocks patched for {codec.decode()} in vendor.img!"
 
         patched_ven.write_bytes(ven_data)
         del ven_data
-        Logger.success("  [+] Patched vendor.img in-place (added can-swap-width-height to HEVC/VP8/VP9 HW decoders)")
+        Logger.success(f"  [+] Patched vendor.img in-place (added can-swap-width-height to {total_patched} HEVC/VP8/VP9 HW decoder blocks)")
 
         if sparse and IMG2SIMG_BIN.exists():
             subprocess.run([str(IMG2SIMG_BIN), str(patched_ven), str(out_ven)], check=True)
