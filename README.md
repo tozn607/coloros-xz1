@@ -1,4 +1,4 @@
-# ColorOS Port for Sony Xperia XZ1
+# ColorOS 17.0.1 Port for Sony Xperia XZ1
 ![android](https://img.shields.io/badge/android-17-orange)
 ![donor](https://img.shields.io/badge/donor-Find%20X8%20Ultra%20(PKU110)-blue)
 ![device](https://img.shields.io/badge/target-Xperia%20XZ1%20(poplar)-green)
@@ -39,3 +39,4 @@ Outputs are generated in `output/`:
 
 ## Credits
 https://github.com/h0353914-yoshino/lineageos-releases
+https://github.com/MysticGSI/mysticgsi
