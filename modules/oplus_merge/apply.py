@@ -128,6 +128,7 @@ def apply(context):
         "persist.sys.feature.dolby_vision_app",
         "persist.sys.feature.hdr_vision_app",
         "ro.audio.spatializer_headtracking_support_hogp",
+        "ro.build.version.oplusrom.display",
     }
 
     for part in my_parts:
