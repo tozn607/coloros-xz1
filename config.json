@@ -203,7 +203,7 @@
     "ro.debuggable=1",
     "# === COLOROS & XZ1 COMPATIBILITY ===",
     "ro.build.system_root_image=true",
-    "ro.build.version.oplusrom.display=ported by @ping2109official",
+    "ro.build.version.oplusrom.display=17.0.1 | ported by @ping2109official",
     "persist.sys.disable_rescue=true",
     "ro.control_privapp_permissions=disable",
     "ro.sys.sdcardfs=0",
