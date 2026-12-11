@@ -685,111 +685,6 @@ service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings ge
     logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
 
 
-def _dt_needed_elf64(so_path: Path) -> list[str]:
-    """Read DT_NEEDED library names from an ELF64 shared object."""
-    data = so_path.read_bytes()
-    if len(data) < 64 or data[:5] != b"\x7fELF\x02":
-        return []
-    e_shoff = struct.unpack_from("<Q", data, 40)[0]
-    e_shentsize, e_shnum = struct.unpack_from("<HH", data, 58)
-    shdrs = [struct.unpack_from("<IIQQQQIIQQ", data, e_shoff + i * e_shentsize) for i in range(e_shnum)]
-    needed = []
-    for sh in shdrs:
-        if sh[1] == 6:  # SHT_DYNAMIC
-            strtab = shdrs[sh[6]]
-            strs = data[strtab[4]:strtab[4] + strtab[5]]
-            for off in range(sh[4], sh[4] + sh[5], 16):
-                tag, val = struct.unpack_from("<qQ", data, off)
-                if tag == 0:
-                    break
-                if tag == 1:  # DT_NEEDED
-                    end = strs.find(b"\x00", val)
-                    if end != -1:
-                        needed.append(strs[val:end].decode("utf-8", "ignore"))
-    return needed
-
-
-def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
-    """Port Sony Camera (SemcCameraUI), CameraPanorama, permission APKs, Sony JARs, XMLs, and 64-bit libs from poplar base."""
-    semc_dir = target_sys_inner / "priv-app" / "SemcCameraUI-xxhdpi-release"
-    if not semc_dir.exists():
-        logger.warn("  [!] SemcCameraUI-xxhdpi-release not found in target base; skipping Sony Camera port.")
-        return
-
-    app_dirs = [
-        "priv-app/SemcCameraUI-xxhdpi-release",
-        "priv-app/CameraPanorama-release",
-        "app/CameraAddonPermission-release",
-        "app/CameraCommonPermission-release",
-        "app/CameraExtensionPermission-release",
-    ]
-    copied_apps = 0
-    for rel in app_dirs:
-        src = target_sys_inner / rel
-        if not src.exists():
-            continue
-        dst = sys_inner / rel
-        shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns("oat"))
-        copied_apps += 1
-
-    jars = [
-        "framework/com.sony.device.jar",
-        "framework/com.sonyericsson.idd_impl.jar",
-        "framework/com.sonymobile.camera.addon.api.jar",
-        "framework/com.sonymobile.getmore.api.jar",
-        "framework/com.sonymobile.imageprocessor.bypasscamera.api.jar",
-        "framework/com.sonymobile.securedatamanager_impl.jar",
-        "framework/com.sonymobile.vibrationeffect_impl.jar",
-    ]
-    xmls = [
-        "etc/permissions/com.sony.device.xml",
-        "etc/permissions/com.sonyericsson.idd.xml",
-        "etc/permissions/com.sonymobile.camera.addon.api.xml",
-        "etc/permissions/com.sonymobile.getmore.api.xml",
-        "etc/permissions/com.sonymobile.imageprocessor.bypasscamera.api.xml",
-        "etc/permissions/com.sonymobile.securedatamanager.xml",
-        "etc/permissions/com.sonymobile.vibrationeffect.xml",
-        "etc/permissions/platform-com.sonyericsson.android.camera.xml",
-        "etc/permissions/privapp-permissions-com.sonyericsson.android.camera.xml",
-        "etc/permissions/privapp-permissions-com.sonyericsson.android.addoncamera.artfilter.xml",
-        "etc/permissions/privapp-permissions-sony.xml",
-        "etc/default-permissions/com.sonyericsson.android.camera.xml",
-        "etc/default-permissions/com.sonyericsson.android.camera3d.xml",
-    ]
-    for rel in jars + xmls:
-        src = target_sys_inner / rel
-        if src.exists():
-            dst = sys_inner / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            dst.chmod(0o644)
-
-    tgt_lib64 = target_sys_inner / "lib64"
-    dst_lib64 = sys_inner / "lib64"
-    dst_lib64.mkdir(parents=True, exist_ok=True)
-    lib_dir = semc_dir / "lib" / "arm64"
-    queue = [p.name for p in lib_dir.iterdir()] if lib_dir.exists() else []
-    seen = set(queue)
-    ported_libs = 0
-    while queue:
-        name = queue.pop(0)
-        src_so = tgt_lib64 / name
-        if not src_so.exists():
-            continue
-        dst_so = dst_lib64 / name
-        if not dst_so.exists():
-            shutil.copy2(src_so, dst_so)
-            dst_so.chmod(0o644)
-            ported_libs += 1
-        for dep in _dt_needed_elf64(src_so):
-            if dep not in seen and (tgt_lib64 / dep).exists():
-                seen.add(dep)
-                queue.append(dep)
-
-    logger.info(f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, Sony JARs & permissions)")
-
-
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
     """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
     cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
@@ -1169,8 +1064,7 @@ def apply(context):
     _install_boot_logger(sys_inner, target_vendor, logger)
     _install_poplar_boot_compat(sys_inner, logger)
 
-    # 6. Port Sony Camera (SemcCameraUI) & keep LineageOS Aperture camera until Sony Camera is verified
-    _port_sony_camera(sys_inner, target_sys_inner, logger)
+    # 6. Port LineageOS Aperture camera (confirmed working on poplar cald HAL)
     src_aperture = target_sys_inner / "product" / "app" / "Aperture" / "Aperture.apk"
     if src_aperture.exists():
         dst_aperture_dir = sys_inner / "product" / "app" / "Aperture"
