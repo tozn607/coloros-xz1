@@ -39,5 +39,5 @@ Outputs are generated in `output/`:
 - `output/coloros-poplar-*.zip` (when `--zip` is used)
 
 ## Credits
-https://github.com/h0353914-yoshino/lineageos-releases
-https://github.com/MysticGSI/mysticgsi
+- https://github.com/h0353914-yoshino/lineageos-releases 
+- https://github.com/MysticGSI/mysticgsi
