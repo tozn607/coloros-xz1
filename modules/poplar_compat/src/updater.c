@@ -209,7 +209,7 @@ static int write_exact(int fd, const void *b, uint64_t count) {
   return 0;
 }
 
-#define BUF_SIZE (4 * 1024 * 1024)
+#define BUF_SIZE (16 * 1024 * 1024)
 static uint8_t *g_buf = NULL;
 
 static int stream_copy(int in_fd, int out_fd, uint64_t count) {
@@ -346,9 +346,9 @@ static const char *find_device(const char **candidates) {
 }
 
 static int flash_partition(int zip_fd, int64_t offset, uint64_t size, const char *dev_path, int is_sparse_capable, int p_base, int p_span) {
-  long out_fd = sys_syscall4(__NR_openat, AT_FDCWD, (long)dev_path, O_RDWR | O_SYNC, 0);
+  long out_fd = sys_syscall4(__NR_openat, AT_FDCWD, (long)dev_path, O_RDWR, 0);
   if (out_fd < 0)
-    out_fd = sys_syscall4(__NR_openat, AT_FDCWD, (long)dev_path, O_WRONLY | O_SYNC, 0);
+    out_fd = sys_syscall4(__NR_openat, AT_FDCWD, (long)dev_path, O_WRONLY, 0);
   if (out_fd < 0)
     return -1;
 
@@ -386,7 +386,7 @@ void main_app(int argc, char **argv) {
 
   g_buf = (uint8_t *)sys_syscall6(__NR_mmap, 0, BUF_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   if ((long)g_buf < 0) {
-    ui_print("[-] ERROR: Failed to allocate 4MB streaming buffer.");
+    ui_print("[-] ERROR: Failed to allocate 16MB streaming buffer.");
     sys_syscall1(__NR_exit, 1);
   }
 
