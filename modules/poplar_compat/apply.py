@@ -337,7 +337,7 @@ def _patch_libdmabufheap(sys_inner: Path, logger):
 
 
 def _patch_oplus_performance_hal(sys_inner: Path, logger):
-    """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s on missing IPerformance."""
+    """No-op OplusPerformanceController::initHal() so MediaCodec/Audio don't block 5s/20s on missing IPerformance."""
     sym_name = "_ZN6vendor5oplus8hardware11performance26OplusPerformanceController7initHalEv"
     for rel_path in (
         "lib64/oplus_performance_shared.so",
@@ -345,6 +345,11 @@ def _patch_oplus_performance_hal(sys_inner: Path, logger):
         "system_ext/lib64/libaudioclientextimpl.so",
         "system_ext/lib64/libaudioflingerextimpl.so",
         "system_ext/lib64/libcsextimpl.so",
+        "lib/oplus_performance_shared.so",
+        "lib/liboplusvideoboostservice.so",
+        "system_ext/lib/libaudioclientextimpl.so",
+        "system_ext/lib/libaudioflingerextimpl.so",
+        "system_ext/lib/libcsextimpl.so",
     ):
         _patch_elf_symbol_ret0(sys_inner / rel_path, sym_name, logger, "OplusPerformanceController::initHal")
 
