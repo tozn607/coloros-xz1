@@ -859,6 +859,32 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
     logger.info(f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, Sony JARs & permissions)")
 
 
+def _install_ksu_next(sys_inner: Path, base_dir: Path, logger):
+    """Bundle KernelSU Next APK from input/ into /system/product/app/KernelSUNext."""
+    apks = sorted((base_dir / "input").glob("KernelSU_Next*.apk"))
+    if not apks:
+        logger.warn("  [!] No KernelSU_Next*.apk found in input/; skipping.")
+        return
+    src_apk = apks[-1]
+    app_dir = sys_inner / "product" / "app" / "KernelSUNext"
+    app_dir.mkdir(parents=True, exist_ok=True)
+    dst_apk = app_dir / "KernelSUNext.apk"
+    shutil.copy2(src_apk, dst_apk)
+    dst_apk.chmod(0o644)
+
+    lib_dir = app_dir / "lib" / "arm64"
+    extracted = 0
+    with zipfile.ZipFile(src_apk, "r") as zf:
+        for entry in zf.namelist():
+            if entry.startswith("lib/arm64-v8a/") and entry.endswith(".so"):
+                lib_dir.mkdir(parents=True, exist_ok=True)
+                out_so = lib_dir / Path(entry).name
+                out_so.write_bytes(zf.read(entry))
+                out_so.chmod(0o644)
+                extracted += 1
+    logger.info(f"  [+] Bundled KernelSU Next ({src_apk.name}, {extracted} arm64 lib(s)) -> /system/product/app/KernelSUNext/KernelSUNext.apk")
+
+
 def _fix_default_wallpaper(sar_root: Path, logger):
     """Switch first-boot default wallpaper from broken Zhufeng video live wallpaper to static default_wallpaper.webp."""
     import xml.etree.ElementTree as ET
@@ -1424,8 +1450,9 @@ def apply(context):
         (dst_webview_dir / "webview.apk").chmod(0o644)
         logger.info("  [+] Ported LineageOS com.android.webview -> /system/product/app/webview/webview.apk")
 
-    # 7. Install Google Play Store (Phonesky), fix default wallpaper, and install rounded-corner RRO overlay
+    # 7. Install Google Play Store (Phonesky), KernelSU Next, fix default wallpaper, and install RRO overlays
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
+    _install_ksu_next(sys_inner, base_dir, logger)
     _fix_default_wallpaper(sar_root, logger)
     _install_poplar_display_overlay(sys_inner, base_dir, logger)
     _install_poplar_systemui_overlay(sys_inner, base_dir, logger)
