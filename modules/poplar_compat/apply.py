@@ -192,6 +192,10 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
     patches = {
         ("Lcom/android/server/OplusBatteryServiceFeature;", "connectIChargerService"): bytes.fromhex("0e00"),
         ("Lcom/android/server/OplusBatteryServiceFeature;", "getPsyBatteryNotify"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "getNodeData"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByOldInterface"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryService;", "getBroadcastDataFromHal"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByUpdate"): bytes.fromhex("0e00"),
         ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
