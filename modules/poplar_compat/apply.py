@@ -376,6 +376,15 @@ def _patch_qti_updateprof(sys_inner: Path, logger):
         _patch_elf_symbol_ret0(so_path, sym, logger, label)
 
 
+def _patch_avenhancements_vpp(sys_inner: Path, logger):
+    """No-op ExtendedACodec::setupOmxVpp so missing OMX.qti.vdec.vpp doesn't SIGSEGV in LWOmxNode::freeNode()."""
+    sym_name = "_ZN7android14ExtendedACodec11setupOmxVppERKNS_2spINS_8AMessageEEE"
+    for rel_path in ("system_ext/lib64/libavenhancements.so", "system_ext/lib/libavenhancements.so"):
+        so_path = sys_inner / rel_path
+        if so_path.exists():
+            _patch_elf_symbol_ret0(so_path, sym_name, logger, "ExtendedACodec::setupOmxVpp")
+
+
 def _disable_init_services(rc_path: Path, service_names: set[str], logger):
     """Disable targeted init services (comment `start` triggers and add `disabled`)."""
     if not rc_path.exists():
@@ -1065,6 +1074,7 @@ def apply(context):
     _patch_oplus_performance_hal(sys_inner, logger)
     _patch_inputflinger_ex(sys_inner, logger)
     _patch_qti_updateprof(sys_inner, logger)
+    _patch_avenhancements_vpp(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
