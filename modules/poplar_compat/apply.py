@@ -818,17 +818,25 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
             shutil.copy2(src, dst)
             dst.chmod(0o644)
 
-    tgt_lib64 = target_sys_inner / "lib64"
+    tgt_lib_dirs = [target_sys_inner / "lib64", target_sys_inner / "system_ext" / "lib64"]
     dst_lib64 = sys_inner / "lib64"
     dst_lib64.mkdir(parents=True, exist_ok=True)
     lib_dir = semc_dir / "lib" / "arm64"
     queue = [p.name for p in lib_dir.iterdir()] if lib_dir.exists() else []
     seen = set(queue)
     ported_libs = 0
+
+    def _find_tgt_lib(lib_name: str):
+        for d in tgt_lib_dirs:
+            cand = d / lib_name
+            if cand.exists():
+                return cand
+        return None
+
     while queue:
         name = queue.pop(0)
-        src_so = tgt_lib64 / name
-        if not src_so.exists():
+        src_so = _find_tgt_lib(name)
+        if not src_so:
             continue
         dst_so = dst_lib64 / name
         if not dst_so.exists():
@@ -836,7 +844,7 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
             dst_so.chmod(0o644)
             ported_libs += 1
         for dep in _dt_needed_elf64(src_so):
-            if dep not in seen and (tgt_lib64 / dep).exists():
+            if dep not in seen and _find_tgt_lib(dep):
                 seen.add(dep)
                 queue.append(dep)
 
