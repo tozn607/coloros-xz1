@@ -944,6 +944,76 @@ def _install_poplar_display_overlay(sys_inner: Path, base_dir: Path, logger):
         logger.info("  [+] Built & installed /system/product/overlay/PoplarDisplayOverlay.apk (16dp rounded UI corners)")
 
 
+def _install_poplar_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
+    """Build and install static RRO PoplarSystemUIOverlay.apk to trim right-side status bar padding."""
+    aapt2 = _find_build_tool("aapt2")
+    apksigner = _find_build_tool("apksigner")
+    zipalign = _find_build_tool("zipalign")
+    fw_res = sys_inner / "framework" / "framework-res.apk"
+    sysui_apk = sys_inner / "system_ext" / "priv-app" / "SystemUI" / "SystemUI.apk"
+    key_pk8 = base_dir / "security" / "aosp_platform.pk8"
+    cert_pem = base_dir / "security" / "aosp_platform.x509.pem"
+    if not (aapt2 and apksigner and fw_res.exists() and sysui_apk.exists() and key_pk8.exists() and cert_pem.exists()):
+        logger.warn("  [!] Missing build-tools/SystemUI.apk/keys for PoplarSystemUIOverlay; skipping.")
+        return
+
+    with tempfile.TemporaryDirectory(prefix="poplar_sysui_rro_") as td:
+        td_p = Path(td)
+        res_dir = td_p / "res" / "values"
+        res_dir.mkdir(parents=True, exist_ok=True)
+        (td_p / "AndroidManifest.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+            '    package="com.neva.poplar.systemui.overlay">\n'
+            '    <application android:hasCode="false" />\n'
+            '    <overlay android:targetPackage="com.android.systemui" android:isStatic="true" android:priority="100" />\n'
+            '</manifest>\n',
+            encoding="utf-8",
+        )
+        (res_dir / "dimens.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<resources>\n'
+            '    <dimen name="oplus_status_bar_padding_end">8dp</dimen>\n'
+            '    <dimen name="oplus_status_bar_rounded_corner_distance_normal">8dp</dimen>\n'
+            '</resources>\n',
+            encoding="utf-8",
+        )
+        compiled_zip = td_p / "res.zip"
+        unaligned_apk = td_p / "unaligned.apk"
+        aligned_apk = td_p / "aligned.apk"
+        subprocess.run(
+            [str(aapt2), "compile", "--dir", str(td_p / "res"), "-o", str(compiled_zip)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        subprocess.run(
+            [
+                str(aapt2), "link", "-I", str(fw_res), "-I", str(sysui_apk),
+                "--manifest", str(td_p / "AndroidManifest.xml"),
+                "--min-sdk-version", "34", "--target-sdk-version", "37",
+                "-o", str(unaligned_apk), str(compiled_zip),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if zipalign:
+            subprocess.run([str(zipalign), "-f", "4", str(unaligned_apk), str(aligned_apk)], check=True)
+        else:
+            shutil.copy2(unaligned_apk, aligned_apk)
+        subprocess.run(
+            [
+                str(apksigner), "sign",
+                "--key", str(key_pk8), "--cert", str(cert_pem),
+                "--v1-signing-enabled", "true", "--v2-signing-enabled", "true",
+                str(aligned_apk),
+            ],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        dst_apk = sys_inner / "product" / "overlay" / "PoplarSystemUIOverlay.apk"
+        dst_apk.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(aligned_apk, dst_apk)
+        dst_apk.chmod(0o644)
+        logger.info("  [+] Built & installed /system/product/overlay/PoplarSystemUIOverlay.apk (8dp right status bar padding)")
+
+
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
     """Install Google Play Store (Phonesky) from Global ColorOS 17 donor and strip CN GMS blocks."""
     cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
@@ -1346,6 +1416,7 @@ def apply(context):
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
     _fix_default_wallpaper(sar_root, logger)
     _install_poplar_display_overlay(sys_inner, base_dir, logger)
+    _install_poplar_systemui_overlay(sys_inner, base_dir, logger)
 
     logger.success("XZ1 (poplar) compatibility layer applied.")
     return True
