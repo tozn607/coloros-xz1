@@ -708,11 +708,19 @@ service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/l
 
 
 def _install_poplar_boot_compat(sys_inner: Path, logger):
-    """Clear forced 408 density if present on boot."""
+    """Clear forced 408 density if present on boot and disable missing HW AAC encoder."""
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_poplar_compat.rc"
     rc_content = """# ColorOS-XZ1 post-boot compatibility helper
+on post-fs
+    setprop vendor.audio.hw.aac.encoder false
+    setprop qcom.hw.aac.encoder false
+
+on boot
+    setprop vendor.audio.hw.aac.encoder false
+    setprop qcom.hw.aac.encoder false
+
 on property:sys.boot_completed=1
     start neva_poplar_compat
 

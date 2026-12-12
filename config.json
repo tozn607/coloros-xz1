@@ -233,6 +233,8 @@
     "# === POPLAR AUDIO ===",
     "media.stagefright.audio.deep=true",
     "audio.offload.video=false",
-    "ro.audio.ihaladaptervendorextension_enabled=false"
+    "ro.audio.ihaladaptervendorextension_enabled=false",
+    "vendor.audio.hw.aac.encoder=false",
+    "qcom.hw.aac.encoder=false"
   ]
 }
