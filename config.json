@@ -132,6 +132,7 @@
       "priv-app/MyDevices*",
       "priv-app/DeviceHub*",
       "priv-app/StdSP*",
+      "priv-app/AIUnit*",
       "priv-app/aiassistant*",
       "priv-app/dmp*",
       "priv-app/Cota*",
@@ -149,7 +150,8 @@
       "priv-app/LockAssistant*",
       "priv-app/HeyCast*",
       "priv-app/OCar*",
-      "priv-app/OShare*"
+      "priv-app/OShare*",
+      "priv-app/HeyTapSpeechAssist*"
     ],
     "system": [
       "priv-app/LocalTransport*",
