@@ -180,32 +180,10 @@ def _patch_dex_methods(dex_bytes: bytes, patches: dict[tuple[str, str], bytes], 
     return dex_bytes, []
 
 
-def _patch_oplus_services_jar(sys_inner: Path, logger):
-    """Patch OPLUS framework hooks in /system/framework/oplus-services.jar."""
-    jar_path = sys_inner / "framework" / "oplus-services.jar"
+def _patch_jar_methods(jar_path: Path, patches: dict, logger):
+    """Patch Dalvik bytecode methods inside a framework JAR while preserving 4-byte ZIP_STORED alignment."""
     if not jar_path.exists():
         return
-
-    # Dalvik opcodes:
-    #   0e 00       = return-void
-    #   12 00 0f 00 = const/4 v0, 0; return v0
-    patches = {
-        ("Lcom/android/server/OplusBatteryServiceFeature;", "connectIChargerService"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/OplusBatteryServiceFeature;", "getPsyBatteryNotify"): bytes.fromhex("12000f00"),
-        ("Lcom/android/server/OplusBatteryServiceFeature;", "getNodeData"): bytes.fromhex("12100f00"),
-        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByOldInterface"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/OplusBatteryService;", "getBroadcastDataFromHal"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByUpdate"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
-        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/policy/StrategyActionButtonKeyLaunchApp;", "actionInterceptKeyBeforeQueueing"): (
-            bytes.fromhex("13000c03"),  # const/16 v0, 780 (OPLUS Action Button)
-            bytes.fromhex("13001b00"),  # const/16 v0, 27  (KEYCODE_CAMERA)
-        ),
-    }
 
     total_applied = []
     tmp_jar = jar_path.with_suffix(".jar.tmp")
@@ -243,7 +221,41 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
     jar_path.with_name(jar_path.name + ".fsv_meta").unlink(missing_ok=True)
     if total_applied:
         names = ", ".join(f"{c.split('/')[-1][:-1]}.{m}" for c, m in total_applied)
-        logger.info(f"  [+] Patched {len(total_applied)} method(s) in oplus-services.jar: {names}")
+        logger.info(f"  [+] Patched {len(total_applied)} method(s) in {jar_path.name}: {names}")
+
+
+def _patch_oplus_services_jar(sys_inner: Path, logger):
+    """Patch OPLUS framework hooks in /system/framework/oplus-services.jar."""
+    # Dalvik opcodes:
+    #   0e 00       = return-void
+    #   12 00 0f 00 = const/4 v0, 0; return v0
+    #   12 10 0f 00 = const/4 v0, 1; return v0
+    patches = {
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "connectIChargerService"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "getPsyBatteryNotify"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/OplusBatteryServiceFeature;", "getNodeData"): bytes.fromhex("12100f00"),
+        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByOldInterface"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryService;", "getBroadcastDataFromHal"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/OplusBatteryService;", "getDataFromHalByUpdate"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/LedExtImpl;", "isIgnoreUpdateLights"): bytes.fromhex("12000f00"),
+        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessStagePoint"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
+        ("Lcom/android/server/policy/StrategyActionButtonKeyLaunchApp;", "actionInterceptKeyBeforeQueueing"): (
+            bytes.fromhex("13000c03"),  # const/16 v0, 780 (OPLUS Action Button)
+            bytes.fromhex("13001b00"),  # const/16 v0, 27  (KEYCODE_CAMERA)
+        ),
+    }
+    _patch_jar_methods(sys_inner / "framework" / "oplus-services.jar", patches, logger)
+
+
+def _patch_oplus_wifi_service_jar(sys_inner: Path, logger):
+    """Silence OplusWifiServiceImpl.notifyBatteryInfoChanged logcat spam."""
+    patches = {
+        ("Lcom/oplus/server/wifi/OplusWifiServiceImpl;", "notifyBatteryInfoChanged"): bytes.fromhex("0e00"),
+    }
+    _patch_jar_methods(sys_inner / "system_ext" / "framework" / "oplus-wifi-service.jar", patches, logger)
 
 
 def _patch_oplus_bindermonitor(sys_inner: Path, logger):
@@ -444,6 +456,7 @@ def _disable_incompatible_services(sys_inner: Path, logger):
     _disable_init_services(se_init / "loc_sys_service.rc", {"loc_sys_service"}, logger)
     _disable_init_services(se_init / "self_init_theia.rc", {"oplus_theias", "oplus_suspend_resume_monitors"}, logger)
     _disable_init_services(se_init / "self_init_theia_screen_monitor.rc", {"theia_screen_monitor"}, logger)
+    _disable_init_services(se_init / "horae.rc", {"horae"}, logger)
 
 
 def _strip_xml_features(xml_path: Path, needles: list[str]) -> bool:
@@ -1321,6 +1334,7 @@ def apply(context):
     _patch_qti_updateprof(sys_inner, logger)
     _patch_avenhancements_vpp(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
+    _patch_oplus_wifi_service_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
 
