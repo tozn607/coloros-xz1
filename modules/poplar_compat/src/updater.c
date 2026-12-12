@@ -19,8 +19,10 @@ typedef long int64_t;
 #define __NR_write 64
 #define __NR_sync 81
 #define __NR_fsync 82
+#define __NR_sync_file_range 84
 #define __NR_exit 93
 #define __NR_mmap 222
+#define __NR_fadvise64 223
 
 #define AT_FDCWD -100
 #define O_RDONLY 00
@@ -31,6 +33,10 @@ typedef long int64_t;
 #define SEEK_SET 0
 #define SEEK_CUR 1
 
+#define POSIX_FADV_SEQUENTIAL 2
+#define POSIX_FADV_DONTNEED 4
+#define SYNC_FILE_RANGE_WRITE 2
+
 #define PROT_READ 1
 #define PROT_WRITE 2
 #define MAP_PRIVATE 0x02
@@ -38,6 +44,8 @@ typedef long int64_t;
 
 #define MNT_FORCE 2
 #define BLKROSET 0x125d
+#define BLKGETSIZE64 0x80081272
+#define BLKDISCARD 0x1277
 
 #define ZIP_LOCAL_MAGIC 0x04034b50
 #define SPARSE_HEADER_MAGIC 0xed26ff3a
@@ -210,12 +218,16 @@ static int write_exact(int fd, const void *b, uint64_t count) {
 }
 
 #define BUF_SIZE (16 * 1024 * 1024)
+#define FLUSH_INTERVAL (64ULL * 1024 * 1024)
 static uint8_t *g_buf = NULL;
 
-static int stream_copy(int in_fd, int out_fd, uint64_t count) {
+static int stream_copy(int in_fd, int out_fd, uint64_t count, int64_t zip_start_off) {
   if (count == 0)
     return -1;
   uint64_t remaining = count;
+  uint64_t written_since_flush = 0;
+  int64_t out_flush_off = 0;
+  int64_t zip_flush_off = zip_start_off;
   while (remaining > 0) {
     uint64_t to_read = remaining < BUF_SIZE ? remaining : BUF_SIZE;
     if (read_exact(in_fd, g_buf, to_read) != 1)
@@ -223,11 +235,19 @@ static int stream_copy(int in_fd, int out_fd, uint64_t count) {
     if (write_exact(out_fd, g_buf, to_read) != 0)
       return -2;
     remaining -= to_read;
+    written_since_flush += to_read;
+    if (written_since_flush >= FLUSH_INTERVAL) {
+      sys_syscall4(__NR_sync_file_range, out_fd, out_flush_off, (long)written_since_flush, SYNC_FILE_RANGE_WRITE);
+      sys_syscall4(__NR_fadvise64, in_fd, zip_flush_off, (long)written_since_flush, POSIX_FADV_DONTNEED);
+      out_flush_off += (int64_t)written_since_flush;
+      zip_flush_off += (int64_t)written_since_flush;
+      written_since_flush = 0;
+    }
   }
   return 0;
 }
 
-static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int base_progress, int progress_span) {
+static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int64_t zip_start_off, int discarded, int base_progress, int progress_span) {
   if (payload_size < sizeof(struct sparse_header))
     return -1;
 
@@ -239,7 +259,7 @@ static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int bas
     if (write_exact(out_fd, &sh, sizeof(sh)) != 0)
       return -2;
     if (payload_size > sizeof(sh))
-      return stream_copy(in_fd, out_fd, payload_size - sizeof(sh));
+      return stream_copy(in_fd, out_fd, payload_size - sizeof(sh), zip_start_off + (int64_t)sizeof(sh));
     return 0;
   }
 
@@ -256,10 +276,17 @@ static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int bas
     }
   }
 
+  int64_t out_off = 0;
+  int64_t out_flush_off = 0;
+  uint64_t written_since_flush = 0;
+  int64_t zip_flush_off = zip_start_off + (int64_t)sh.file_hdr_sz;
+  uint64_t zip_since_advise = 0;
+
   for (uint32_t c = 0; c < sh.total_chunks; c++) {
     struct chunk_header ch;
     if (read_exact(in_fd, &ch, sizeof(ch)) != 1)
       return -2;
+    zip_since_advise += sizeof(ch);
 
     uint64_t byte_count = (uint64_t)ch.chunk_sz * sh.blk_sz;
 
@@ -272,27 +299,45 @@ static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int bas
         if (write_exact(out_fd, g_buf, to_read) != 0)
           return -3;
         remaining -= to_read;
+        out_off += (int64_t)to_read;
+        written_since_flush += to_read;
+        zip_since_advise += to_read;
       }
     } else if (ch.chunk_type == CHUNK_TYPE_FILL) {
       uint32_t fill_val = 0;
       if (read_exact(in_fd, &fill_val, 4) != 1)
         return -2;
-      uint32_t *p = (uint32_t *)g_buf;
-      uint64_t fill_words = BUF_SIZE / 4;
-      for (uint64_t i = 0; i < fill_words; i++)
-        p[i] = fill_val;
-      uint64_t remaining = byte_count;
-      while (remaining > 0) {
-        uint64_t to_write = remaining < BUF_SIZE ? remaining : BUF_SIZE;
-        if (write_exact(out_fd, g_buf, to_write) != 0)
-          return -4;
-        remaining -= to_write;
+      zip_since_advise += 4;
+      if (fill_val == 0 && discarded) {
+        if (sys_syscall3(__NR_lseek, out_fd, (long)byte_count, SEEK_CUR) < 0)
+          return -5;
+        out_off += (int64_t)byte_count;
+        out_flush_off = out_off;
+        written_since_flush = 0;
+      } else {
+        uint32_t *p = (uint32_t *)g_buf;
+        uint64_t fill_words = BUF_SIZE / 4;
+        for (uint64_t i = 0; i < fill_words; i++)
+          p[i] = fill_val;
+        uint64_t remaining = byte_count;
+        while (remaining > 0) {
+          uint64_t to_write = remaining < BUF_SIZE ? remaining : BUF_SIZE;
+          if (write_exact(out_fd, g_buf, to_write) != 0)
+            return -4;
+          remaining -= to_write;
+          out_off += (int64_t)to_write;
+          written_since_flush += to_write;
+        }
       }
     } else if (ch.chunk_type == CHUNK_TYPE_DONT_CARE) {
-      if (sys_syscall3(__NR_lseek, out_fd, byte_count, SEEK_CUR) < 0)
+      if (sys_syscall3(__NR_lseek, out_fd, (long)byte_count, SEEK_CUR) < 0)
         return -5;
+      out_off += (int64_t)byte_count;
+      out_flush_off = out_off;
+      written_since_flush = 0;
       if (ch.total_sz > sizeof(ch)) {
         uint64_t extra = ch.total_sz - sizeof(ch);
+        zip_since_advise += extra;
         while (extra > 0) {
           uint64_t to_read = extra < BUF_SIZE ? extra : BUF_SIZE;
           if (read_exact(in_fd, g_buf, to_read) != 1)
@@ -304,6 +349,18 @@ static int stream_unsparse(int in_fd, int out_fd, uint64_t payload_size, int bas
       uint32_t crc = 0;
       if (read_exact(in_fd, &crc, 4) != 1)
         return -2;
+      zip_since_advise += 4;
+    }
+
+    if (written_since_flush >= FLUSH_INTERVAL) {
+      sys_syscall4(__NR_sync_file_range, out_fd, out_flush_off, (long)written_since_flush, SYNC_FILE_RANGE_WRITE);
+      out_flush_off = out_off;
+      written_since_flush = 0;
+    }
+    if (zip_since_advise >= FLUSH_INTERVAL) {
+      sys_syscall4(__NR_fadvise64, in_fd, zip_flush_off, (long)zip_since_advise, POSIX_FADV_DONTNEED);
+      zip_flush_off += (int64_t)zip_since_advise;
+      zip_since_advise = 0;
     }
 
     if ((c & 15) == 0 || c + 1 == sh.total_chunks) {
@@ -354,11 +411,22 @@ static int flash_partition(int zip_fd, int64_t offset, uint64_t size, const char
 
   int rw = 0;
   sys_syscall3(__NR_ioctl, out_fd, BLKROSET, (long)&rw);
+
+  int discarded = 0;
+  if (is_sparse_capable) {
+    uint64_t dev_sz = 0;
+    if (sys_syscall3(__NR_ioctl, out_fd, BLKGETSIZE64, (long)&dev_sz) == 0 && dev_sz > 0) {
+      uint64_t range[2] = {0, dev_sz};
+      if (sys_syscall3(__NR_ioctl, out_fd, BLKDISCARD, (long)range) == 0)
+        discarded = 1;
+    }
+  }
+
   sys_syscall3(__NR_lseek, zip_fd, offset, SEEK_SET);
 
   int ret = is_sparse_capable
-                ? stream_unsparse(zip_fd, (int)out_fd, size, p_base, p_span)
-                : stream_copy(zip_fd, (int)out_fd, size);
+                ? stream_unsparse(zip_fd, (int)out_fd, size, offset, discarded, p_base, p_span)
+                : stream_copy(zip_fd, (int)out_fd, size, offset);
 
   sys_syscall1(__NR_fsync, out_fd);
   sys_syscall1(__NR_close, out_fd);
@@ -408,6 +476,7 @@ void main_app(int argc, char **argv) {
     ui_print("[-] ERROR: Unable to open ZIP package!");
     sys_syscall1(__NR_exit, 1);
   }
+  sys_syscall4(__NR_fadvise64, zip_fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 
   int64_t boot_off = -1, vendor_off = -1, system_off = -1;
   uint64_t boot_sz = 0, vendor_sz = 0, system_sz = 0;

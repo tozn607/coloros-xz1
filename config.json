@@ -9,7 +9,7 @@
     "platform": "msm8998",
     "system_partition_size": 5242880000,
     "vendor_partition_size": 1610612736,
-    "erofs_compression": "lz4",
+    "erofs_compression": "lz4hc,9",
     "block_size": 4096
   },
   "donor_device": {
