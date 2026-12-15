@@ -124,6 +124,7 @@ def apply(context):
         "persist.oplus.software.alertslider.location",
         "ro.oplus.audio.alertslider.position",
         "traced.relay_producer_port",
+        "ro.oplus.key.actionbutton",
         "ro.vendor.oplus.radio.satellite_tt_support",
         "ro.oplus.radio.satellite_camera_support",
         "ro.oplus.radio.satellite_audio_route",

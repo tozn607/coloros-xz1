@@ -242,10 +242,6 @@ def _patch_oplus_services_jar(sys_inner: Path, logger):
         ("Lcom/android/server/theia/TheiaUtil;", "notePowerkeyProcessEvent"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/ColorDisplayServiceExtImpl;", "setColorModeExt"): bytes.fromhex("0e00"),
         ("Lcom/android/server/display/color/feature/OplusFeatureColorMode;", "updateColorMode"): bytes.fromhex("0e00"),
-        ("Lcom/android/server/policy/StrategyActionButtonKeyLaunchApp;", "actionInterceptKeyBeforeQueueing"): (
-            bytes.fromhex("13000c03"),  # const/16 v0, 780 (OPLUS Action Button)
-            bytes.fromhex("13001b00"),  # const/16 v0, 27  (KEYCODE_CAMERA)
-        ),
     }
     _patch_jar_methods(sys_inner / "framework" / "oplus-services.jar", patches, logger)
 
@@ -529,6 +525,7 @@ def _strip_oplus_features(sar_root: Path, logger):
                 "com.oplus.plc_charge.support",
                 "com.oplus.fullscene_plc_charge.support",
                 "com.aiunit.aon.",
+                "com.oplus.actionbutton_title_unified_show",
             ],
         ),
         (
