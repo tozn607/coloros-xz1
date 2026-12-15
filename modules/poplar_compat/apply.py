@@ -967,6 +967,27 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
     logger.info(f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, Sony JARs & permissions)")
 
 
+def _fix_nfc_compat(sys_inner: Path, target_sys_inner: Path, logger):
+    """Remove OPLUS NxpGenExtn (causes Sony CXD224x hardware panic) and port poplar's libnfc-nci.conf."""
+    removed = 0
+    for rel in ("lib64/libnfc_vendor_extn.so", "lib/libnfc_vendor_extn.so"):
+        so = sys_inner / rel
+        if so.exists() or so.is_symlink():
+            so.unlink(missing_ok=True)
+            removed += 1
+    if removed:
+        logger.info(f"  [-] Removed {removed} incompatible libnfc_vendor_extn.so (NxpGenExtn)")
+
+    src_conf = target_sys_inner / "product" / "etc" / "libnfc-nci.conf"
+    if src_conf.exists():
+        for dst_rel in ("product/etc/libnfc-nci.conf", "etc/libnfc-nci.conf"):
+            dst = sys_inner / dst_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_conf, dst)
+            dst.chmod(0o644)
+        logger.info("  [+] Ported poplar stock libnfc-nci.conf")
+
+
 def _install_stock_audio(sar_root: Path, sys_inner: Path, logger):
     """Copy stock ColorOS ringtones, notifications, and alarms into /system/product/media/audio so MediaProvider indexes them."""
     sources = [
@@ -1579,6 +1600,7 @@ def apply(context):
 
     # 7. Install Google Play Store (Phonesky), fix default wallpaper, and install RRO overlays
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
+    _fix_nfc_compat(sys_inner, target_sys_inner, logger)
     _install_stock_audio(sar_root, sys_inner, logger)
     _fix_default_wallpaper(sar_root, logger)
     _install_poplar_display_overlay(sys_inner, base_dir, logger)
