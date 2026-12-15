@@ -912,6 +912,29 @@ def _port_sony_camera(sys_inner: Path, target_sys_inner: Path, logger):
     logger.info(f"  [+] Ported Sony Camera ({copied_apps} app(s), {ported_libs} native lib64 deps, Sony JARs & permissions)")
 
 
+def _install_stock_audio(sar_root: Path, sys_inner: Path, logger):
+    """Copy stock ColorOS ringtones, notifications, and alarms into /system/product/media/audio so MediaProvider indexes them."""
+    sources = [
+        (sar_root / "my_product" / "res" / "audio" / "ringtones", sys_inner / "product" / "media" / "audio" / "ringtones"),
+        (sar_root / "my_product" / "res" / "audio" / "notifications", sys_inner / "product" / "media" / "audio" / "notifications"),
+        (sar_root / "my_stock" / "media" / "audio" / "alarms", sys_inner / "product" / "media" / "audio" / "alarms"),
+    ]
+    copied = 0
+    for src_dir, dst_dir in sources:
+        if not src_dir.is_dir():
+            continue
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for fp in src_dir.iterdir():
+            if fp.is_file():
+                dst = dst_dir / fp.name
+                if not dst.exists():
+                    shutil.copy2(fp, dst)
+                    dst.chmod(0o644)
+                    copied += 1
+    if copied:
+        logger.info(f"  [+] Copied {copied} stock audio file(s) into /system/product/media/audio")
+
+
 def _fix_default_wallpaper(sar_root: Path, logger):
     """Switch first-boot default wallpaper from broken Zhufeng video live wallpaper to static default_wallpaper.webp."""
     import xml.etree.ElementTree as ET
@@ -1480,6 +1503,7 @@ def apply(context):
 
     # 7. Install Google Play Store (Phonesky), fix default wallpaper, and install RRO overlays
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
+    _install_stock_audio(sar_root, sys_inner, logger)
     _fix_default_wallpaper(sar_root, logger)
     _install_poplar_display_overlay(sys_inner, base_dir, logger)
     _install_poplar_systemui_overlay(sys_inner, base_dir, logger)
