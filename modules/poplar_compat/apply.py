@@ -788,6 +788,22 @@ case "$cur_tiles" in
     ""|"null"|*SharingTileService*) ;;
     *) /system/bin/settings put secure oplus_sysui_qs_tiles "${cur_tiles},custom(com.google.android.gms/.nearby.sharing.SharingTileService)" 2>/dev/null || true ;;
 esac
+
+# GMS push reliability: doze whitelist + background ops + no_frozen
+for pkg in com.google.android.gms com.google.android.gsf com.android.vending; do
+    dumpsys deviceidle whitelist +$pkg 2>/dev/null || true
+    cmd appops set $pkg RUN_IN_BACKGROUND allow 2>/dev/null || true
+    cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
+done
+cur_nf="$(/system/bin/settings get secure no_frozen 2>/dev/null || echo "")"
+[ "$cur_nf" = "null" ] && cur_nf=""
+for pkg in com.google.android.gms com.google.android.gsf com.android.vending; do
+    case ",$cur_nf," in
+        *",$pkg,"*) ;;
+        *) cur_nf="${cur_nf:+$cur_nf,}$pkg" ;;
+    esac
+done
+/system/bin/settings put secure no_frozen "$cur_nf" 2>/dev/null || true
 """,
         encoding="utf-8",
     )
