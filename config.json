@@ -247,6 +247,7 @@
     "ro.hwui.layer_cache_size=64",
     "persist.log.tag.DmtpClient=S",
     "persist.log.tag.PerformanceManager=S",
+    "persist.log.tag.OGuardManager_ModuleUsageUpdateHelper=W",
     "pm.dexopt.install=speed-profile",
     "pm.dexopt.bg-dexopt=speed-profile",
     "ro.lmk.use_psi=true",
