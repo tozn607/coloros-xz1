@@ -1589,15 +1589,8 @@ def apply(context):
     _install_boot_logger(sys_inner, target_vendor, logger)
     _install_poplar_boot_compat(sys_inner, logger)
 
-    # 6. Port Sony Camera (SemcCameraUI), LineageOS Aperture camera fallback & AOSP WebView (for Google login)
+    # 6. Port Sony Camera (SemcCameraUI) & AOSP WebView (for Google login)
     _port_sony_camera(sys_inner, target_sys_inner, logger)
-    src_aperture = target_sys_inner / "product" / "app" / "Aperture" / "Aperture.apk"
-    if src_aperture.exists():
-        dst_aperture_dir = sys_inner / "product" / "app" / "Aperture"
-        dst_aperture_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_aperture, dst_aperture_dir / "Aperture.apk")
-        (dst_aperture_dir / "Aperture.apk").chmod(0o644)
-        logger.info("  [+] Ported LineageOS Aperture.apk -> /system/product/app/Aperture/Aperture.apk")
 
     src_webview = target_sys_inner / "product" / "app" / "webview" / "webview.apk"
     if src_webview.exists():
