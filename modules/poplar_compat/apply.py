@@ -262,6 +262,14 @@ def _patch_framework_jar(sys_inner: Path, logger):
     _patch_jar_methods(sys_inner / "framework" / "framework.jar", patches, logger)
 
 
+def _patch_services_jar(sys_inner: Path, logger):
+    """No-op LockSettingsService.enforceFrpNotActive() so stale FRP partition state never blocks setting a screen lock."""
+    patches = {
+        ("Lcom/android/server/locksettings/LockSettingsService;", "enforceFrpNotActive"): bytes.fromhex("0e00"),
+    }
+    _patch_jar_methods(sys_inner / "framework" / "services.jar", patches, logger)
+
+
 def _patch_oplus_bindermonitor(sys_inner: Path, logger):
     so_path = sys_inner / "system_ext" / "lib64" / "liboplusbindermonitor.so"
     if not so_path.exists():
@@ -1461,6 +1469,7 @@ def apply(context):
     _patch_oplus_services_jar(sys_inner, logger)
     _patch_oplus_wifi_service_jar(sys_inner, logger)
     _patch_framework_jar(sys_inner, logger)
+    _patch_services_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
 
