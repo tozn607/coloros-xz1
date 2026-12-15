@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 ColorOS 17 Porting Engine for Sony Xperia XZ1 (poplar / msm8998)
-Donor : OPPO Find X8 Ultra (PKU110) - ColorOS 17 (Android 17 / SDK 37)
+Donor : OnePlus Ace 3 (PJE110) - ColorOS 17 (Android 17 / SDK 37)
 Base  : LineageOS 24.0 (poplar) - Android 17 / Linux 4.19
 """
 
@@ -133,7 +133,7 @@ class PortEngine:
                     target_zip = z
             elif donor_model in name_up:
                 donor_zip = z
-            elif "FIND" in name_up or "RENO" in name_up or "COLOROS" in name_up:
+            elif "ACE" in name_up or "ONEPLUS" in name_up or "FIND" in name_up or "RENO" in name_up or "COLOROS" in name_up:
                 if donor_fallback is None:
                     donor_fallback = z
         if donor_zip is None:

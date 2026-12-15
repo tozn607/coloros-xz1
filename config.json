@@ -13,9 +13,9 @@
     "block_size": 4096
   },
   "donor_device": {
-    "name": "OPPO Find X8 Ultra",
-    "model": "PKU110",
-    "codename": "OP5DD2L1",
+    "name": "OnePlus Ace 3",
+    "model": "PJE110",
+    "codename": "OP5CF9L1",
     "os_version": "ColorOS 17",
     "partitions": [
       "system",
