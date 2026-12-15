@@ -1600,6 +1600,25 @@ def apply(context):
         (dst_webview_dir / "webview.apk").chmod(0o644)
         logger.info("  [+] Ported LineageOS com.android.webview -> /system/product/app/webview/webview.apk")
 
+    src_latinime = target_sys_inner / "product" / "app" / "LatinIME"
+    if src_latinime.is_dir():
+        dst_latinime = sys_inner / "product" / "app" / "LatinIME"
+        shutil.rmtree(dst_latinime, ignore_errors=True)
+        shutil.copytree(src_latinime, dst_latinime, symlinks=True, ignore=shutil.ignore_patterns("oat"))
+        src_jni = target_sys_inner / "product" / "lib64" / "libjni_latinime.so"
+        if src_jni.exists():
+            dst_jni = sys_inner / "product" / "lib64" / "libjni_latinime.so"
+            dst_jni.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_jni, dst_jni)
+            dst_jni.chmod(0o644)
+        src_rro = target_sys_inner / "product" / "overlay" / "LatinIME__lineage_poplar__auto_generated_rro_product.apk"
+        if src_rro.exists():
+            dst_rro = sys_inner / "product" / "overlay" / src_rro.name
+            dst_rro.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_rro, dst_rro)
+            dst_rro.chmod(0o644)
+        logger.info("  [+] Ported LineageOS AOSP Keyboard (LatinIME) -> /system/product/app/LatinIME")
+
     # 7. Install Google Play Store (Phonesky), fix default wallpaper, and install RRO overlays
     _install_play_store(sar_root, base_dir, work_dir, bin_dir, logger)
     _fix_nfc_compat(sys_inner, target_sys_inner, logger)
