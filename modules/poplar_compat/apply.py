@@ -254,6 +254,14 @@ def _patch_oplus_wifi_service_jar(sys_inner: Path, logger):
     _patch_jar_methods(sys_inner / "system_ext" / "framework" / "oplus-wifi-service.jar", patches, logger)
 
 
+def _patch_framework_jar(sys_inner: Path, logger):
+    """Stub PerformanceManager.getPerformanceService() -> null to end performance-HAL NPE retry spam."""
+    patches = {
+        ("Landroid/os/PerformanceManager;", "getPerformanceService"): bytes.fromhex("12001100"),
+    }
+    _patch_jar_methods(sys_inner / "framework" / "framework.jar", patches, logger)
+
+
 def _patch_oplus_bindermonitor(sys_inner: Path, logger):
     so_path = sys_inner / "system_ext" / "lib64" / "liboplusbindermonitor.so"
     if not so_path.exists():
@@ -1364,6 +1372,7 @@ def apply(context):
     _patch_avenhancements_vpp(sys_inner, logger)
     _patch_oplus_services_jar(sys_inner, logger)
     _patch_oplus_wifi_service_jar(sys_inner, logger)
+    _patch_framework_jar(sys_inner, logger)
     _disable_incompatible_services(sys_inner, logger)
     _strip_oplus_features(sar_root, logger)
 
