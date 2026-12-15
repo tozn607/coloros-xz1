@@ -34,7 +34,6 @@
   },
   "debloat": {
     "my_bigball": [
-      "app/AssistantScreen*",
       "app/Google_Lens*",
       "app/Photos*",
       "app/OplusPhoneActivation*",
@@ -114,7 +113,6 @@
       "app/Browser*",
       "app/Instant*",
       "app/OcrScanner*",
-      "app/AssistantScreen*",
       "app/ColorAccessibilityAssistant*",
       "app/ColorDirectService*",
       "app/StdSP*",
@@ -142,7 +140,6 @@
       "priv-app/SOSHelper*",
       "priv-app/LinktoWindows*",
       "priv-app/VideoGallery*",
-      "priv-app/UMS*",
       "priv-app/LockAssistant*",
       "priv-app/OCar*",
       "priv-app/HeyTapSpeechAssist*"
