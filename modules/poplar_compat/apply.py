@@ -761,7 +761,38 @@ service neva_bootlog /system/bin/sh -c "rm -f /data/neva/boot.log; /system/bin/l
 
 
 def _install_poplar_boot_compat(sys_inner: Path, logger):
-    """Clear forced 408 density if present on boot and disable missing HW AAC encoder."""
+    """Install post-boot compatibility script and init rc (density guard, global GMS, Quick Share)."""
+    bin_dir = sys_inner / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    boot_sh = bin_dir / "neva_poplar_boot.sh"
+    boot_sh.write_text(
+        """#!/system/bin/sh
+dens="$(/system/bin/settings get secure display_density_forced 2>/dev/null || echo "")"
+if [ "$dens" = "408" ] || [ "$dens" = "395" ]; then
+    /system/bin/settings delete secure display_density_forced 2>/dev/null || true
+fi
+
+# Ensure GMS / GSF / Play Store stay enabled (fixes CN GMS lock on boot/dirty flash)
+pm enable com.google.android.gms 2>/dev/null || true
+pm enable com.google.android.gsf 2>/dev/null || true
+pm enable com.android.vending 2>/dev/null || true
+/system/bin/settings delete system disable_gms_apps_settings 2>/dev/null || true
+
+# Google Quick Share receive surface + QS tile
+pm enable com.google.android.gms/.nearby.sharing.ReceiveSurfaceService 2>/dev/null || true
+pm enable com.google.android.gms/.nearby.sharing.SharingTileService 2>/dev/null || true
+pm enable com.google.android.gms/.nearby.sharing.main.MainActivity 2>/dev/null || true
+pm enable com.google.android.gms/.nearby.sharing.main.SettingsMainActivity 2>/dev/null || true
+cur_tiles="$(/system/bin/settings get secure oplus_sysui_qs_tiles 2>/dev/null || echo "")"
+case "$cur_tiles" in
+    ""|"null"|*SharingTileService*) ;;
+    *) /system/bin/settings put secure oplus_sysui_qs_tiles "${cur_tiles},custom(com.google.android.gms/.nearby.sharing.SharingTileService)" 2>/dev/null || true ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    boot_sh.chmod(0o755)
+
     init_dir = sys_inner / "etc" / "init"
     init_dir.mkdir(parents=True, exist_ok=True)
     rc_path = init_dir / "neva_poplar_compat.rc"
@@ -777,7 +808,7 @@ on boot
 on property:sys.boot_completed=1
     start neva_poplar_compat
 
-service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings get secure display_density_forced)\\\" = \\\"408\\\" ]; then /system/bin/settings delete secure display_density_forced; fi"
+service neva_poplar_compat /system/bin/sh /system/bin/neva_poplar_boot.sh
     user root
     group root
     seclabel u:r:shell:s0
@@ -785,7 +816,7 @@ service neva_poplar_compat /system/bin/sh -c "if [ \\\"$(/system/bin/settings ge
     oneshot
 """
     rc_path.write_text(rc_content, encoding="utf-8")
-    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc (density guard)")
+    logger.info("  [+] Installed /system/etc/init/neva_poplar_compat.rc + /system/bin/neva_poplar_boot.sh")
 
 
 def _dt_needed_elf64(so_path: Path) -> list[str]:
@@ -1155,8 +1186,21 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
         shutil.rmtree(updater_dir, ignore_errors=True)
         logger.info("  [-] Removed CN stub /my_product/priv-app/GooglePlayServicesUpdater")
 
+    cn_gms_xml = my_prod / "etc" / "permissions" / "oplus_google_cn_gms_features.xml"
+    if cn_gms_xml.exists():
+        cn_gms_xml.write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<permissions>\n"
+            '    <feature name="com.google.android.feature.GOOGLE_BUILD" />\n'
+            '    <feature name="com.google.android.feature.GOOGLE_EXPERIENCE" />\n'
+            '    <feature name="com.google.android.feature.EXCHANGE_6_2" />\n'
+            "</permissions>\n",
+            encoding="utf-8",
+        )
+        cn_gms_xml.chmod(0o644)
+        logger.info("  [+] Rewrote oplus_google_cn_gms_features.xml to global GMS feature set")
+
     for cn_rel in (
-        "etc/permissions/oplus_google_cn_gms_features.xml",
         "etc/permissions/oplus.feature.control_cn_gms.xml",
         "overlay/GmsConfigOverlayCommonCN",
     ):
@@ -1167,6 +1211,13 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
         elif p.exists() or p.is_symlink():
             p.unlink(missing_ok=True)
             logger.info(f"  [-] Removed CN GMS restriction /my_product/{cn_rel}")
+
+    for scan_dir in (my_prod / "etc" / "permissions", sar_root / "my_region" / "etc" / "extension"):
+        if not scan_dir.is_dir():
+            continue
+        for xml_p in scan_dir.rglob("*.xml"):
+            if xml_p.is_file() and _strip_xml_features(xml_p, ["oplus.software.disable_cn_gms"]):
+                logger.info(f"  [-] Stripped oplus.software.disable_cn_gms from {xml_p.relative_to(sar_root)}")
 
 
 def apply(context):
