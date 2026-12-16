@@ -1187,15 +1187,16 @@ def _install_poplar_systemui_overlay(sys_inner: Path, base_dir: Path, logger):
 
 
 def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir: Path, logger):
-    """Install Google Play Store (Phonesky) from persistent input/Phonesky.apk (or Global donor) and strip CN GMS blocks."""
+    """Install Google Play Store (Phonesky) from bundled prebuilt/Phonesky.apk.zst or input/Phonesky.apk, and strip CN GMS blocks."""
     prebuilt_apk = base_dir / "input" / "Phonesky.apk"
+    bundled_zst = Path(__file__).resolve().parent / "prebuilt" / "Phonesky.apk.zst"
     legacy_cache_apk = work_dir / "gms_cache" / "Phonesky" / "Phonesky.apk"
-    if not prebuilt_apk.exists() and legacy_cache_apk.exists():
+    if not prebuilt_apk.exists() and not bundled_zst.exists() and legacy_cache_apk.exists():
         prebuilt_apk.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(legacy_cache_apk, prebuilt_apk)
         logger.info(f"  [+] Promoted cached Phonesky.apk -> {prebuilt_apk}")
 
-    if not prebuilt_apk.exists():
+    if not prebuilt_apk.exists() and not bundled_zst.exists():
         cph_zips = sorted((base_dir / "input").glob("CPH2865*.zip"))
         if cph_zips:
             from engine.extractors import extract_payload_from_zip
@@ -1220,12 +1221,21 @@ def _install_play_store(sar_root: Path, base_dir: Path, work_dir: Path, bin_dir:
                             break
 
     my_prod = sar_root / "my_product"
+    dst_dir = my_prod / "priv-app" / "Phonesky"
+    dst_apk = dst_dir / "Phonesky.apk"
     if prebuilt_apk.exists():
-        dst_dir = my_prod / "priv-app" / "Phonesky"
         dst_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(prebuilt_apk, dst_dir / "Phonesky.apk")
-        (dst_dir / "Phonesky.apk").chmod(0o644)
+        shutil.copy2(prebuilt_apk, dst_apk)
+        dst_apk.chmod(0o644)
         logger.info("  [+] Installed Google Play Store (from input/Phonesky.apk) -> /my_product/priv-app/Phonesky/Phonesky.apk")
+    elif bundled_zst.exists():
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [str(bin_dir / "zstd"), "-d", "-f", "-o", str(dst_apk), str(bundled_zst)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        dst_apk.chmod(0o644)
+        logger.info("  [+] Installed Google Play Store (from bundled prebuilt/Phonesky.apk.zst) -> /my_product/priv-app/Phonesky/Phonesky.apk")
     else:
         logger.warn("  [!] Phonesky.apk could not be located; skipping Play Store APK install (still stripping CN GMS overlay).")
 
