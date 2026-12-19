@@ -6,6 +6,9 @@
 Android 17 (ColorOS 17) ROM porting engine for **Sony Xperia XZ1** (`G8342` / `poplar`, Snapdragon 835 `msm8998`, Linux 4.19), using **LineageOS 24.0 (`poplar`)** as the hardware/kernel/vendor base and **OnePlus Ace 3 (`PJE110`, ColorOS 17)** as the system donor.
 
 
+> [!IMPORTANT]
+> This device's repo has been archived and unified to [coloros-xperia](https://github.com/tozn607/coloros-xperia).
+
 ## Pre-built ROM Downloads
 * [Google Drive](https://drive.google.com/drive/folders/1ZbAquHqRBA2e6Co8CUDQhzyJWaQa3NmX?usp=share_link)
 * [OrangeFox Recovery](https://github.com/h0353914-yoshino/lineageos-releases/releases/download/orangefox-R12.0-20261212/OrangeFox-R12.0-16.0-20261212-Unofficial-poplar.img)
